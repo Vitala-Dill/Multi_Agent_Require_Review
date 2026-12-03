@@ -21,10 +21,9 @@
 - 配置精确值：`CLAUDE_MODEL` 默认 `claude-opus-5-5`；`CLAUDE_MAX_TOKENS` 默认 `4096`；`CLAUDE_TIMEOUT` 默认 `180`；`MAX_DOC_CHARS` 默认 `30000`；`DB_PATH` 默认 `review.db`。
 - 上传限制：`.md` / `.markdown` / `.txt`；≤2MB；UTF-8；非空；正文 ≤30000 字符。
 - 评审角色 key：`product`、`architect`、`tester`、`ux`；主席 `moderator`；展示名固定为产品经理、系统架构师、测试工程师、用户体验设计师、评审主席。
-- 枚举：会话状态 `pending` / `running` / `done` / `failed`；结论 `通过` / `有条件通过` / `不通过`；严重程度 `blocking` / `important` / `general`；投票 `agree` / `conditional` / `oppose`；议题结果 `passed` / `conditional` / `rejected`。
-- 票务规则：每个议题 4 张评审票；仅“同意=2 且反对=2”时追加 1 张主席票；主席票只能为 `agree` 或 `oppose`。
-- 议题数量：1-6 个；空列表或超过 6 个重试一次，仍不合法则本次评审失败。
-- 调用规模：标准 14 次；`rounds=1` 为 10 次；`rounds=3` 为 18 次；每个 2:2 议题 +1 次；每类校验失败重试上限 1 次。
+- 枚举：会话状态 `pending` / `running` / `done` / `failed`；投票与结论 `通过` / `有条件通过` / `不通过`。
+- 票务规则：每次评审恰好 4 张模拟专家票，角色为 `product` / `architect` / `tester` / `ux`；结论由程序按固定规则计算。
+- 调用规模：`rounds=1` 为 5 次；`rounds=2` 为 9 次；报告校验失败重试上限 1 次。
 - 安全：`ANTHROPIC_API_KEY` 仅存服务端 `.env`，不得出现在前端、日志、响应或导出中。
 - 数据访问：一律通过 `database.get_conn()`；模型调用期间不持有数据库连接。
 - 测试：单元与接口测试不得发起真实网络请求；所有测试使用临时数据库，不得写入仓库根目录的 `review.db`。
@@ -33,10 +32,10 @@
 ## 复核重点
 
 1. **环境变量泄漏**：测试结束后 `DB_PATH` 必须恢复原值，避免后续测试或开发者本地运行写入错误的数据库文件；由任务 2 的隔离用例覆盖。
-2. **并行调用的替身竞态**：评审同轮可能并行调用模型，替身必须线程安全；由任务 3 的多线程用例覆盖。
+2. **替身竞态**：接口层并发测试可能在多线程中复用替身，替身必须线程安全；由任务 3 的多线程用例覆盖。
 3. **真实网络逃逸**：任何测试都不应意外调用 Claude API 或消耗额度；由任务 4 的全局网络守卫覆盖。
 4. **临时库路径含中文或空格**：Windows 下路径常见中文目录，数据库连接必须仍然可用；由任务 2 的 Unicode 路径用例覆盖。
-5. **测试间状态污染**：上一个用例写入的消息、议题、票数不得影响下一个用例；由任务 2 的自动隔离 fixture 与任务 3 的替身重置覆盖。
+5. **测试间状态污染**：上一个用例写入的消息、票数不得影响下一个用例；由任务 2 的自动隔离 fixture 与任务 3 的替身重置覆盖。
 
 ## 文件结构
 
@@ -82,10 +81,10 @@
 - 约束：不得在 `database.py` 顶层缓存路径；不得改变 `get_conn()` 的提交/关闭语义。
 
 - [ ] **步骤 1：编写失败测试** `tests/test_harness_db.py`：
-  - `test_db_path_reads_env_each_call`：设置 `DB_PATH` 为临时路径 A，通过 `get_conn` 写入一条 `sessions` 记录；再把 `DB_PATH` 改为临时路径 B，通过 `get_conn` 查询，断言 B 中查不到该记录，且 A、B 两个文件都存在。
+  - `test_db_path_reads_env_each_call`：设置 `DB_PATH` 为临时路径 A，通过 `get_conn` 写入一条 `review_session` 记录；再把 `DB_PATH` 改为临时路径 B，通过 `get_conn` 查询，断言 B 中查不到该记录，且 A、B 两个文件都存在。
   - `test_isolated_db_path_is_autouse`：断言当前 `DB_PATH` 位于 pytest 临时目录下，且不等于项目根目录的 `review.db`。
   - `test_db_path_with_unicode_and_spaces`：在临时目录下创建名为 `测试 目录` 的子目录，把 `DB_PATH` 指向其中，调用 `init_db()` 并写入一条记录，断言可正常读回。
-  - `test_db_fixture_initializes_schema`：使用 `db` fixture，断言 `sessions`、`documents`、`messages` 三张表存在。
+  - `test_db_fixture_initializes_schema`：使用 `db` fixture，断言 `review_session`、`agent_message`、`review_vote` 三张表存在。
 - [ ] **步骤 2：运行确认失败**：`python -m pytest tests/test_harness_db.py -q`；预期因 `_db_path` 不存在、fixture 未定义而失败。
 - [ ] **步骤 3：实现**：
   - 在 `database.py` 增加 `_db_path()`，把 `get_conn()` 中的连接路径改为 `_db_path()`，删除模块级 `DB_PATH` 常量的使用。
@@ -108,19 +107,19 @@
   - `queue(stage: str, agent_key: str, *responses: str | Exception | Callable[[], str]) -> None`：为指定“阶段 + 角色”追加响应队列，先进先出；响应可以是字符串、异常实例，或无参可调用对象（调用时执行并返回字符串，用于阻塞/同步测试）。
   - `set_default(stage: str, response: str | Exception | Callable[[], str]) -> None`：该阶段所有角色的兜底响应。
   - `calls`：按发生顺序记录 `(agent_key, stage, user_prompt)`。
-  - 阶段名固定为：`round1`、`round2`、`round3`、`issues`、`vote`、`tiebreak`、`report`。
+  - 阶段名固定为：`round1`、`round2`、`report`、`report_retry`。
   - 行为：无匹配响应时抛出带阶段与角色信息的 `AssertionError`；响应为异常实例时原样抛出；响应为可调用对象时执行并返回其结果；内部用锁保护队列，可在多线程下使用。
   - fixture `fake_agent`：创建替身并安装到 `agent.agent_service`，用例结束后自动还原；同时清空 `calls`。
 - 约束：替身不得访问网络、不得读写数据库。
 
 - [ ] **步骤 1：编写失败测试** `tests/test_fake_agent.py`：
-  - `test_queue_returns_responses_in_order`：为 `("vote", "product")` 依次排队两个响应，断言两次调用的返回值顺序一致。
+  - `test_queue_returns_responses_in_order`：为 `("report", "product")` 依次排队两个响应，断言两次调用的返回值顺序一致。
   - `test_default_response_is_used`：设置 `report` 阶段默认响应，断言任意角色调用都返回该值。
   - `test_missing_response_raises_with_context`：未配置时调用，断言异常信息同时包含阶段名与角色 key。
   - `test_exception_response_is_raised`：排队一个 `RuntimeError`，断言调用时原样抛出。
   - `test_callable_response_is_invoked`：排队一个无参可调用对象，断言调用时被执行并返回其字符串结果。
   - `test_calls_are_recorded`：调用两次后断言 `calls` 的长度、顺序、角色与阶段正确。
-  - `test_thread_safety`：用 8 个线程并发消费同一 `("vote", "tester")` 队列中的 8 个不同响应，断言每个响应恰好被返回一次、无重复无丢失。
+  - `test_thread_safety`：用 8 个线程并发消费同一 `("report", "tester")` 队列中的 8 个不同响应，断言每个响应恰好被返回一次、无重复无丢失。
   - `test_fixture_patches_service`：使用 `fake_agent` fixture，断言 `agent.agent_service.call_agent` 已被替换为替身。
 - [ ] **步骤 2：运行确认失败**：`python -m pytest tests/test_fake_agent.py -q`；预期失败。
 - [ ] **步骤 3：实现**：在 `tests/fakes.py` 实现 `FakeAgent`（队列、默认值、调用记录、锁）；在 `tests/conftest.py` 增加 `fake_agent` fixture，并使用 `raising=False` 安装。
@@ -144,7 +143,7 @@
   - `test_client_serves_docs`：`GET /docs` 返回 200。
   - `test_network_guard_blocks_requests_post`：直接调用 `requests.post`，断言抛出 `AssertionError` 且信息包含“禁止”。
   - `test_network_guard_allows_marked_test`：标记 `allow_network` 后调用 `requests.post` 到不可达地址，断言抛出的是连接类异常而非 `AssertionError`（证明守卫被跳过）。该用例不得实际访问外网，使用 `127.0.0.1:1`。
-  - `test_client_uses_temporary_database`：使用 `client` fixture 触发 lifespan 后，通过 `database.get_conn` 直接插入一条 `sessions` 记录，断言该记录出现在当前 `DB_PATH` 指向的临时库中，且项目根目录不生成 `review.db`。
+  - `test_client_uses_temporary_database`：使用 `client` fixture 触发 lifespan 后，通过 `database.get_conn` 直接插入一条 `review_session` 记录，断言该记录出现在当前 `DB_PATH` 指向的临时库中，且项目根目录不生成 `review.db`。
 - [ ] **步骤 2：运行确认失败**：`python -m pytest tests/test_harness_client.py -q`；预期因 fixture 未定义失败。
 - [ ] **步骤 3：实现**：在 `tests/conftest.py` 增加 `client` 与 `no_network` fixture；`no_network` 读取 `request.node.get_closest_marker("allow_network")` 决定是否跳过；在 `pytest.ini` 注册 `allow_network` 标记。
 - [ ] **步骤 4：运行确认通过**：`python -m pytest tests/test_harness_client.py -q`；预期全部通过。
