@@ -73,3 +73,8 @@ PRD 目标新增 `issues`（议题）与 `votes`（表决）两张表，并给 `
 `ANTHROPIC_API_KEY`（必填）、`CLAUDE_MODEL`（默认 `claude-opus-5-5`）、`ANTHROPIC_BASE_URL`、`CLAUDE_MAX_TOKENS`、`CLAUDE_TIMEOUT`、`DB_PATH`。PRD 目标新增 `MAX_DOC_CHARS`（默认 30000），当前未实现。缺少 API Key 时调用会抛 `RuntimeError`，路由层将其转为 502 并把会话标记为 `failed`。
 
 需求基线位于 `docs/PROJECT_PRD_V1.md`（V1.0）；`docs/项目设计文档.md` 为 V0 初稿，内容已整合并保留作历史版本。
+
+## 工作流约定（个人习惯）
+
+- **文档必须复核**：任何文档产出（PRD、设计文档、评审报告、Prompt 文案、界面文案、CLAUDE.md 等）生成或修改后，先由 AI 自动复核（事实准确性、与 PRD 和代码的一致性、表述与格式），把复核结论与问题清单呈现给用户；用户明确审核通过后，才能 commit 和 push。未经用户确认不得提交或推送文档类变更。
+- **会话结束提交并推送**：每次会话结束、改动完成后，将本项目的全部产物提交到本地 git 仓库，并 push 到远程仓库 `https://github.com/Vitala-Dill/Multi_Agent_Require_Review.git`（`origin` 已指向该地址；文档类变更须先满足上一条的复核要求）。提交前检查 `git status` 与 `git remote -v`；`.env`、数据库文件等已被 `.gitignore` 排除，不得提交。
