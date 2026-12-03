@@ -9,7 +9,12 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-DB_PATH = os.getenv("DB_PATH", "review.db")
+DEFAULT_DB_PATH = "review.db"
+
+
+def _db_path() -> str:
+    """每次调用读取环境变量，测试可在用例内切换临时库。"""
+    return os.getenv("DB_PATH", DEFAULT_DB_PATH)
 
 
 def now() -> str:
@@ -18,7 +23,7 @@ def now() -> str:
 
 @contextmanager
 def get_conn():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(_db_path())
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     try:
