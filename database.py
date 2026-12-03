@@ -33,6 +33,25 @@ def get_conn():
         conn.close()
 
 
+def _ensure_review_session_columns(conn: sqlite3.Connection) -> None:
+    """为旧库补齐 review_session 的新增列。
+
+    只对缺失列执行 ALTER TABLE ADD COLUMN，不重建表、不删除数据；
+    通过 PRAGMA table_info 检测，因此可重复调用。
+    """
+    existing = {
+        row[1] for row in conn.execute("PRAGMA table_info(review_session)")
+    }
+    additions = (
+        ("verdict", "TEXT"),
+        ("final_report", "TEXT"),
+        ("rounds", "INTEGER NOT NULL DEFAULT 2"),
+    )
+    for column, ddl in additions:
+        if column not in existing:
+            conn.execute(f"ALTER TABLE review_session ADD COLUMN {column} {ddl}")
+
+
 def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(
@@ -94,6 +113,7 @@ def init_db() -> None:
                 ON review_vote(session_id, agent);
             """
         )
+        _ensure_review_session_columns(conn)
 
 
 def create_session(
