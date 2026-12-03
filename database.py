@@ -11,6 +11,9 @@ from datetime import datetime, timezone
 
 DEFAULT_DB_PATH = "review.db"
 
+# 模拟投票的固定角色顺序，与 agent/prompts.py 中的四位评审保持一致。
+REVIEW_ROLES = ("product", "architect", "tester", "ux")
+
 
 def _db_path() -> str:
     """每次调用读取环境变量，测试可在用例内切换临时库。"""
@@ -242,7 +245,14 @@ def get_votes(session_id: str) -> list[dict]:
         rows = conn.execute(
             "SELECT agent, agent_name, vote, vote_comment AS reason, "
             "create_time AS created_at FROM review_vote "
-            "WHERE session_id = ? ORDER BY id",
+            "WHERE session_id = ? "
+            "ORDER BY CASE agent "
+            "    WHEN 'product' THEN 0 "
+            "    WHEN 'architect' THEN 1 "
+            "    WHEN 'tester' THEN 2 "
+            "    WHEN 'ux' THEN 3 "
+            "    ELSE 4 "
+            "END, id",
             (session_id,),
         ).fetchall()
     return [dict(row) for row in rows]
@@ -255,6 +265,76 @@ def finish_session(session_id: str, final_report: str, verdict: str) -> None:
             "SET status = 'done', final_report = ?, verdict = ? WHERE id = ?",
             (final_report, verdict, session_id),
         )
+
+
+def save_review_result(session_id: str, result: dict) -> None:
+    """在单个事务内替换某次评审的消息、票数并将会话置为 done。
+
+    任一环节失败时连接关闭且不提交，消息、票数与会话状态整体回滚。
+    """
+    votes = result.get("votes") or []
+    _validate_votes(votes)
+    messages = result.get("messages") or []
+    report = result.get("report", "")
+    verdict = result.get("verdict", "")
+
+    with get_conn() as conn:
+        conn.execute("DELETE FROM review_vote WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM agent_message WHERE session_id = ?", (session_id,))
+        conn.executemany(
+            "INSERT INTO agent_message "
+            "(session_id, agent, agent_name, round, content, create_time) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    session_id,
+                    item["agent"],
+                    item["agent_name"],
+                    item["round"],
+                    item["content"],
+                    now(),
+                )
+                for item in messages
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO review_vote "
+            "(session_id, agent, agent_name, vote, vote_comment, create_time) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    session_id,
+                    item["agent"],
+                    item["agent_name"],
+                    item["vote"],
+                    item["reason"],
+                    now(),
+                )
+                for item in votes
+            ],
+        )
+        cursor = conn.execute(
+            "UPDATE review_session "
+            "SET status = 'done', verdict = ?, final_report = ? WHERE id = ?",
+            (verdict, report, session_id),
+        )
+        if cursor.rowcount == 0:
+            raise ValueError("会话不存在")
+
+
+def _validate_votes(votes: list[dict]) -> None:
+    """校验票数恰好 4 张、角色唯一且覆盖固定角色集合。"""
+    if len(votes) != len(REVIEW_ROLES):
+        raise ValueError("每次评审必须恰好包含 4 张投票")
+    agents = [item.get("agent") for item in votes]
+    if len(set(agents)) != len(agents):
+        raise ValueError("投票角色重复")
+    missing = set(REVIEW_ROLES) - set(agents)
+    if missing:
+        raise ValueError(f"投票缺少角色：{'、'.join(sorted(missing))}")
+    unknown = set(agents) - set(REVIEW_ROLES)
+    if unknown:
+        raise ValueError(f"投票包含未知角色：{'、'.join(sorted(unknown))}")
 
 
 def clear_session_results(session_id: str) -> None:
