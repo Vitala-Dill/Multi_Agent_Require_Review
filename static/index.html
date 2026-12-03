@@ -23,10 +23,10 @@
   <h2>可用接口</h2>
   <ul>
     <li><code>POST /api/upload</code> 上传需求文档</li>
-    <li><code>POST /api/review/{session_id}</code> 启动评审</li>
-    <li><code>GET /api/sessions</code> 会话列表</li>
-    <li><code>GET /api/sessions/{session_id}</code> 会话详情</li>
-    <li><code>GET /api/sessions/{session_id}/export</code> 导出报告</li>
+    <li><code>POST /api/review/start/{session_id}</code> 后台启动评审</li>
+    <li><code>GET /api/review/sessions</code> 会话列表</li>
+    <li><code>GET /api/review/session/{session_id}</code> 会话详情</li>
+    <li><code>GET /api/review/export/{session_id}</code> 导出报告</li>
   </ul>
   <p>交互式接口文档：<a href="/docs">/docs</a></p>
 </body>

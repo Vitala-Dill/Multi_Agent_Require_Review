@@ -123,27 +123,32 @@ def list_sessions() -> list[dict]:
     return [dict(row) for row in rows]
 
 
-def update_session_status(
-    session_id: str, status: str, final_report: str | None = None
-) -> None:
+def claim_session(session_id: str, rounds: int) -> bool:
+    """原子抢占待评审会话，并清空上一次失败留下的半成品。
+
+    单条条件更新保证并发启动时只有一个请求能把状态改为 running。
+    """
     with get_conn() as conn:
-        if final_report is None:
-            conn.execute(
-                "UPDATE review_session SET status = ? WHERE id = ?",
-                (status, session_id),
-            )
-        else:
-            conn.execute(
-                "UPDATE review_session SET status = ?, final_report = ? WHERE id = ?",
-                (status, final_report, session_id),
-            )
+        cursor = conn.execute(
+            "UPDATE review_session "
+            "SET status = 'running', rounds = ?, final_report = NULL, verdict = NULL "
+            "WHERE id = ? AND status IN ('pending', 'failed')",
+            (rounds, session_id),
+        )
+        if cursor.rowcount == 0:
+            return False
+        conn.execute("DELETE FROM review_vote WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM agent_message WHERE session_id = ?", (session_id,))
+    return True
 
 
-def set_session_rounds(session_id: str, rounds: int) -> None:
+def mark_session_failed(session_id: str) -> None:
     with get_conn() as conn:
         conn.execute(
-            "UPDATE review_session SET rounds = ? WHERE id = ?",
-            (rounds, session_id),
+            "UPDATE review_session "
+            "SET status = 'failed', final_report = NULL, verdict = NULL "
+            "WHERE id = ?",
+            (session_id,),
         )
 
 
