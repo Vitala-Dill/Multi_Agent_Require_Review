@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>多智能体需求评审系统</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      max-width: 720px;
+      margin: 80px auto;
+      padding: 0 24px;
+      color: #1f2933;
+      line-height: 1.7;
+    }
+    code { background: #f1f5f9; padding: 2px 6px; border-radius: 4px; }
+    a { color: #2563eb; }
+  </style>
+</head>
+<body>
+  <h1>多智能体需求评审系统</h1>
+  <p>后端脚手架已就绪。前端构建产物请放入 <code>static/</code> 目录并覆盖本页面。</p>
+  <h2>可用接口</h2>
+  <ul>
+    <li><code>POST /api/upload</code> 上传需求文档</li>
+    <li><code>POST /api/review/{session_id}</code> 启动评审</li>
+    <li><code>GET /api/sessions</code> 会话列表</li>
+    <li><code>GET /api/sessions/{session_id}</code> 会话详情</li>
+    <li><code>GET /api/sessions/{session_id}/export</code> 导出报告</li>
+  </ul>
+  <p>交互式接口文档：<a href="/docs">/docs</a></p>
+</body>
+</html>
