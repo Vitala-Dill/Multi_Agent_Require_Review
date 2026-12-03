@@ -1,6 +1,7 @@
 """SQLite 初始化与数据访问。
 
-sqlite3 是 Python 标准库，无需额外安装依赖。
+采用三表结构：review_session（会话）、agent_message（发言）、review_vote（投票）。
+标准库 sqlite3，无 ORM；所有访问通过 get_conn() 上下文管理器完成。
 """
 
 import os
@@ -19,6 +20,7 @@ def now() -> str:
 def get_conn():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
     try:
         yield conn
         conn.commit()
@@ -30,54 +32,83 @@ def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(
             """
-            CREATE TABLE IF NOT EXISTS sessions (
-                id           TEXT PRIMARY KEY,
-                title        TEXT NOT NULL,
-                file_name    TEXT NOT NULL,
-                status       TEXT NOT NULL DEFAULT 'pending',
-                final_report TEXT,
-                created_at   TEXT NOT NULL
+            CREATE TABLE IF NOT EXISTS review_session (
+                id                  TEXT PRIMARY KEY,
+                title               TEXT NOT NULL,
+                file_name           TEXT NOT NULL,
+                requirement_content TEXT NOT NULL,
+                status              TEXT NOT NULL DEFAULT 'pending',
+                verdict             TEXT,
+                final_report        TEXT,
+                rounds              INTEGER NOT NULL DEFAULT 2,
+                create_time         TEXT NOT NULL
             );
 
-            CREATE TABLE IF NOT EXISTS documents (
-                id         INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_id TEXT NOT NULL,
-                file_name  TEXT NOT NULL,
-                content    TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (session_id) REFERENCES sessions(id)
+            CREATE INDEX IF NOT EXISTS idx_review_session_create_time
+                ON review_session(create_time DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_review_session_status
+                ON review_session(status);
+
+            CREATE TABLE IF NOT EXISTS agent_message (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id  TEXT NOT NULL,
+                agent       TEXT NOT NULL,
+                agent_name  TEXT NOT NULL,
+                round       INTEGER NOT NULL DEFAULT 1,
+                content     TEXT NOT NULL,
+                create_time TEXT NOT NULL,
+                CONSTRAINT fk_agent_message_session
+                    FOREIGN KEY (session_id) REFERENCES review_session(id)
+                    ON DELETE CASCADE
             );
 
-            CREATE TABLE IF NOT EXISTS messages (
-                id         INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_id TEXT NOT NULL,
-                round      INTEGER NOT NULL,
-                agent      TEXT NOT NULL,
-                agent_name TEXT NOT NULL,
-                content    TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (session_id) REFERENCES sessions(id)
+            CREATE INDEX IF NOT EXISTS idx_agent_message_session
+                ON agent_message(session_id, round, id);
+
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_agent_message_round
+                ON agent_message(session_id, round, agent);
+
+            CREATE TABLE IF NOT EXISTS review_vote (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id   TEXT NOT NULL,
+                agent        TEXT NOT NULL,
+                agent_name   TEXT NOT NULL,
+                vote         TEXT NOT NULL,
+                vote_comment TEXT NOT NULL,
+                create_time  TEXT NOT NULL,
+                CONSTRAINT fk_review_vote_session
+                    FOREIGN KEY (session_id) REFERENCES review_session(id)
+                    ON DELETE CASCADE
             );
 
-            CREATE INDEX IF NOT EXISTS idx_messages_session
-                ON messages(session_id);
+            CREATE INDEX IF NOT EXISTS idx_review_vote_session
+                ON review_vote(session_id);
+
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_review_vote_agent
+                ON review_vote(session_id, agent);
             """
         )
 
 
-def create_session(session_id: str, title: str, file_name: str) -> None:
+def create_session(
+    session_id: str, title: str, file_name: str, content: str, rounds: int = 2
+) -> None:
     with get_conn() as conn:
         conn.execute(
-            "INSERT INTO sessions (id, title, file_name, status, created_at) "
-            "VALUES (?, ?, ?, 'pending', ?)",
-            (session_id, title, file_name, now()),
+            "INSERT INTO review_session "
+            "(id, title, file_name, requirement_content, status, rounds, create_time) "
+            "VALUES (?, ?, ?, ?, 'pending', ?, ?)",
+            (session_id, title, file_name, content, rounds, now()),
         )
 
 
 def get_session(session_id: str) -> dict | None:
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT * FROM sessions WHERE id = ?", (session_id,)
+            "SELECT id, title, file_name, status, verdict, final_report, rounds, "
+            "create_time AS created_at FROM review_session WHERE id = ?",
+            (session_id,),
         ).fetchone()
     return dict(row) if row else None
 
@@ -85,8 +116,9 @@ def get_session(session_id: str) -> dict | None:
 def list_sessions() -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT id, title, file_name, status, created_at "
-            "FROM sessions ORDER BY created_at DESC"
+            "SELECT id, title, file_name, status, verdict, rounds, "
+            "create_time AS created_at FROM review_session "
+            "ORDER BY create_time DESC"
         ).fetchall()
     return [dict(row) for row in rows]
 
@@ -97,32 +129,39 @@ def update_session_status(
     with get_conn() as conn:
         if final_report is None:
             conn.execute(
-                "UPDATE sessions SET status = ? WHERE id = ?", (status, session_id)
+                "UPDATE review_session SET status = ? WHERE id = ?",
+                (status, session_id),
             )
         else:
             conn.execute(
-                "UPDATE sessions SET status = ?, final_report = ? WHERE id = ?",
+                "UPDATE review_session SET status = ?, final_report = ? WHERE id = ?",
                 (status, final_report, session_id),
             )
 
 
-def save_document(session_id: str, file_name: str, content: str) -> None:
+def set_session_rounds(session_id: str, rounds: int) -> None:
     with get_conn() as conn:
         conn.execute(
-            "INSERT INTO documents (session_id, file_name, content, created_at) "
-            "VALUES (?, ?, ?, ?)",
-            (session_id, file_name, content, now()),
+            "UPDATE review_session SET rounds = ? WHERE id = ?",
+            (rounds, session_id),
         )
 
 
 def get_document(session_id: str) -> dict | None:
+    """兼容原有调用：从会话表读取需求正文。"""
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT * FROM documents WHERE session_id = ? "
-            "ORDER BY id DESC LIMIT 1",
+            "SELECT requirement_content, file_name, create_time "
+            "FROM review_session WHERE id = ?",
             (session_id,),
         ).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    return {
+        "content": row["requirement_content"],
+        "file_name": row["file_name"],
+        "created_at": row["create_time"],
+    }
 
 
 def save_message(
@@ -130,18 +169,66 @@ def save_message(
 ) -> None:
     with get_conn() as conn:
         conn.execute(
-            "INSERT INTO messages "
-            "(session_id, round, agent, agent_name, content, created_at) "
+            "INSERT INTO agent_message "
+            "(session_id, agent, agent_name, round, content, create_time) "
             "VALUES (?, ?, ?, ?, ?, ?)",
-            (session_id, round_no, agent, agent_name, content, now()),
+            (session_id, agent, agent_name, round_no, content, now()),
         )
 
 
 def get_messages(session_id: str) -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT round, agent, agent_name, content, created_at "
-            "FROM messages WHERE session_id = ? ORDER BY id",
+            "SELECT round, agent, agent_name, content, create_time AS created_at "
+            "FROM agent_message WHERE session_id = ? ORDER BY id",
             (session_id,),
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def save_votes(session_id: str, votes: list[dict]) -> None:
+    """写入主席模拟的 4 张专家票。调用前应保证该会话没有旧投票。"""
+    with get_conn() as conn:
+        conn.executemany(
+            "INSERT INTO review_vote "
+            "(session_id, agent, agent_name, vote, vote_comment, create_time) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    session_id,
+                    item["agent"],
+                    item["agent_name"],
+                    item["vote"],
+                    item["reason"],
+                    now(),
+                )
+                for item in votes
+            ],
+        )
+
+
+def get_votes(session_id: str) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT agent, agent_name, vote, vote_comment AS reason, "
+            "create_time AS created_at FROM review_vote "
+            "WHERE session_id = ? ORDER BY id",
+            (session_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def finish_session(session_id: str, final_report: str, verdict: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE review_session "
+            "SET status = 'done', final_report = ?, verdict = ? WHERE id = ?",
+            (final_report, verdict, session_id),
+        )
+
+
+def clear_session_results(session_id: str) -> None:
+    """删除某次评审产生的消息与投票，用于失败重试前清理半成品。"""
+    with get_conn() as conn:
+        conn.execute("DELETE FROM review_vote WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM agent_message WHERE session_id = ?", (session_id,))

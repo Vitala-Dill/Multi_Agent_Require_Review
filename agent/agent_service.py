@@ -1,9 +1,12 @@
 """Agent 调度、Claude API 调用与辩论流程。"""
 
+import json
 import os
 
 import requests
 from dotenv import load_dotenv
+
+from database import finish_session, get_document, save_message, save_votes
 
 from .prompts import (
     AGENTS,
@@ -19,8 +22,11 @@ MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
 MAX_TOKENS = int(os.getenv("CLAUDE_MAX_TOKENS", "4096"))
 TIMEOUT = int(os.getenv("CLAUDE_TIMEOUT", "180"))
 
-REVIEWER_KEYS = ["product", "architect", "tester"]
+REVIEWER_KEYS = ["product", "architect", "tester", "ux"]
 MODERATOR_KEY = "moderator"
+MAX_DEBATE_ROUNDS = 2
+VOTE_OPTIONS = ("通过", "有条件通过", "不通过")
+VOTES_MARKER = "<!--VOTES_JSON-->"
 
 
 def call_claude(system_prompt: str, user_prompt: str) -> str:
@@ -66,42 +72,206 @@ def _opinion(agent_key: str, round_no: int, content: str) -> dict:
     }
 
 
-def run_round1(document: str) -> list[dict]:
-    prompt = ROUND1_TEMPLATE.format(document=document)
-    results = []
-    for key in REVIEWER_KEYS:
-        content = call_claude(AGENTS[key]["system"], prompt)
-        results.append(_opinion(key, 1, content))
-    return results
-
-
-def run_round2(document: str, round1_results: list[dict]) -> list[dict]:
-    opinions = "\n\n".join(
-        f"【{item['agent_name']}】\n{item['content']}" for item in round1_results
-    )
-    prompt = ROUND2_TEMPLATE.format(document=document, opinions=opinions)
-    results = []
-    for key in REVIEWER_KEYS:
-        content = call_claude(AGENTS[key]["system"], prompt)
-        results.append(_opinion(key, 2, content))
-    return results
-
-
-def build_report(document: str, messages: list[dict]) -> str:
-    discussion = "\n\n".join(
+def format_history(messages: list[dict]) -> str:
+    """把历史发言格式化为带轮次与角色名的上下文。"""
+    if not messages:
+        return "（暂无历史发言，你是本轮第一位发言的评审角色。）"
+    return "\n\n".join(
         f"【第 {item['round']} 轮 · {item['agent_name']}】\n{item['content']}"
         for item in messages
     )
-    prompt = FINAL_REPORT_TEMPLATE.format(
-        document=document, discussion=discussion
+
+
+def run_round1(document: str, on_message=None) -> list[dict]:
+    """第一轮：4 位评审按固定顺序依次发言，每次携带此前全部发言。"""
+    messages: list[dict] = []
+    for key in REVIEWER_KEYS:
+        prompt = ROUND1_TEMPLATE.format(
+            document=document, history=format_history(messages)
+        )
+        content = call_claude(AGENTS[key]["system"], prompt)
+        item = _opinion(key, 1, content)
+        messages.append(item)
+        if on_message:
+            on_message(item)
+    return messages
+
+
+def run_round2(
+    document: str, previous_messages: list[dict], on_message=None
+) -> list[dict]:
+    """第二轮辩论：每位评审可看到第一轮全部发言与本轮更早的发言。"""
+    history = list(previous_messages)
+    new_messages: list[dict] = []
+    for key in REVIEWER_KEYS:
+        prompt = ROUND2_TEMPLATE.format(
+            document=document, opinions=format_history(history)
+        )
+        content = call_claude(AGENTS[key]["system"], prompt)
+        item = _opinion(key, 2, content)
+        history.append(item)
+        new_messages.append(item)
+        if on_message:
+            on_message(item)
+    return new_messages
+
+
+def _strip_code_fence(text: str) -> str:
+    text = text.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        text = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
+    if text.endswith("```"):
+        text = text[:-3].strip()
+    return text
+
+
+def parse_moderator_output(text: str) -> tuple[str, list[dict]]:
+    """从主席输出中拆出 Markdown 报告与 4 张模拟票。"""
+    if VOTES_MARKER in text:
+        report_part, raw = text.split(VOTES_MARKER, 1)
+    else:
+        index = text.rfind('"votes"')
+        start = text.rfind("{", 0, index) if index != -1 else -1
+        if start == -1:
+            raise RuntimeError("评审主席未输出投票 JSON，报告格式不合法")
+        report_part, raw = text[:start], text[start:]
+
+    raw = _strip_code_fence(raw)
+    start, end = raw.find("{"), raw.rfind("}")
+    if start == -1 or end == -1 or end < start:
+        raise RuntimeError("评审主席输出的投票 JSON 不完整")
+    try:
+        payload = json.loads(raw[start : end + 1])
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"评审主席输出的投票 JSON 无法解析：{exc}") from exc
+
+    votes = payload.get("votes")
+    if not isinstance(votes, list) or len(votes) != len(REVIEWER_KEYS):
+        raise RuntimeError("评审主席必须为 4 位专家各输出一张票")
+
+    normalized: list[dict] = []
+    seen: set[str] = set()
+    for item in votes:
+        if not isinstance(item, dict):
+            raise RuntimeError("投票条目格式不合法")
+        agent = item.get("agent")
+        vote = item.get("vote")
+        reason = str(item.get("reason", "")).strip()
+        if agent not in REVIEWER_KEYS:
+            raise RuntimeError(f"投票包含未知角色：{agent}")
+        if agent in seen:
+            raise RuntimeError(f"角色 {agent} 重复投票")
+        if vote not in VOTE_OPTIONS:
+            raise RuntimeError(f"角色 {agent} 的投票值不合法：{vote}")
+        if not reason:
+            raise RuntimeError(f"角色 {agent} 的投票理由为空")
+        if reason in VOTE_OPTIONS:
+            raise RuntimeError(f"角色 {agent} 的投票理由过于简略")
+        seen.add(agent)
+        normalized.append(
+            {
+                "agent": agent,
+                "agent_name": AGENTS[agent]["name"],
+                "vote": vote,
+                "reason": reason,
+            }
+        )
+
+    order = {key: index for index, key in enumerate(REVIEWER_KEYS)}
+    normalized.sort(key=lambda item: order[item["agent"]])
+    report = report_part.strip()
+    if not report:
+        raise RuntimeError("评审主席报告为空")
+    return report, normalized
+
+
+def compute_verdict(votes: list[dict]) -> str:
+    """按固定规则由程序计算结论，模型不得改写。"""
+    if sum(1 for item in votes if item["vote"] == "不通过") >= 2:
+        return "不通过"
+    if any(item["vote"] == "有条件通过" for item in votes):
+        return "有条件通过"
+    return "通过"
+
+
+def _append_verdict(report: str, verdict: str, votes: list[dict]) -> str:
+    lines = [
+        line
+        for line in report.splitlines()
+        if not line.strip().startswith("最终结论：")
+    ]
+    body = "\n".join(lines).rstrip()
+    counts = {
+        option: sum(1 for item in votes if item["vote"] == option)
+        for option in VOTE_OPTIONS
+    }
+    tally = (
+        f"通过 {counts['通过']} 票，有条件通过 {counts['有条件通过']} 票，"
+        f"不通过 {counts['不通过']} 票。"
     )
-    return call_claude(AGENTS[MODERATOR_KEY]["system"], prompt)
+    return (
+        f"{body}\n\n## 评审最终结论\n\n"
+        f"最终结论：{verdict}\n\n- 计票结果：{tally}"
+    )
 
 
-def run_review(document: str, rounds: int = 2) -> dict:
-    """执行评审流程，返回各轮意见与最终报告（不写数据库）。"""
-    messages = run_round1(document)
+def run_moderator(
+    document: str, messages: list[dict]
+) -> tuple[str, list[dict], str]:
+    prompt = FINAL_REPORT_TEMPLATE.format(
+        document=document, discussion=format_history(messages)
+    )
+    raw = call_claude(AGENTS[MODERATOR_KEY]["system"], prompt)
+    try:
+        report, votes = parse_moderator_output(raw)
+    except RuntimeError as exc:
+        retry_prompt = (
+            f"{prompt}\n\n上一次输出不合法：{exc}。"
+            "请严格按系统提示重新输出：先写 Markdown 报告，"
+            "再输出 <!--VOTES_JSON--> 和 4 张票的 JSON。"
+        )
+        raw = call_claude(AGENTS[MODERATOR_KEY]["system"], retry_prompt)
+        report, votes = parse_moderator_output(raw)
+
+    verdict = compute_verdict(votes)
+    return _append_verdict(report, verdict, votes), votes, verdict
+
+
+def run_review(document: str, rounds: int = 2, on_message=None) -> dict:
+    """执行评审流程，返回消息、投票、报告与结论（不写数据库）。"""
+    if rounds not in (1, MAX_DEBATE_ROUNDS):
+        raise ValueError("辩论轮数只能是 1 或 2")
+
+    messages = run_round1(document, on_message=on_message)
     if rounds >= 2:
-        messages.extend(run_round2(document, messages))
-    report = build_report(document, messages)
-    return {"messages": messages, "report": report}
+        messages.extend(run_round2(document, messages, on_message=on_message))
+
+    report, votes, verdict = run_moderator(document, messages)
+    return {
+        "messages": messages,
+        "votes": votes,
+        "report": report,
+        "verdict": verdict,
+    }
+
+
+def run_review_session(session_id: str, rounds: int = 2) -> dict:
+    """读取会话文档并完成评审，逐条写入消息，最后写入投票与报告。"""
+    document = get_document(session_id)
+    if not document:
+        raise RuntimeError("会话缺少需求文档")
+
+    def persist_message(item: dict) -> None:
+        save_message(
+            session_id,
+            item["round"],
+            item["agent"],
+            item["agent_name"],
+            item["content"],
+        )
+
+    result = run_review(document["content"], rounds=rounds, on_message=persist_message)
+    save_votes(session_id, result["votes"])
+    finish_session(session_id, result["report"], result["verdict"])
+    return result

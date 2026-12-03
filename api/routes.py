@@ -7,15 +7,16 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from agent.agent_service import run_review
+from agent.agent_service import run_review_session
 from database import (
+    clear_session_results,
     create_session,
     get_document,
     get_messages,
     get_session,
+    get_votes,
     list_sessions,
-    save_document,
-    save_message,
+    set_session_rounds,
     update_session_status,
 )
 
@@ -26,7 +27,9 @@ ALLOWED_SUFFIXES = {".md", ".markdown", ".txt"}
 
 
 class ReviewRequest(BaseModel):
-    rounds: int = Field(default=2, ge=1, le=3, description="评审轮数，1-3")
+    rounds: int = Field(
+        default=2, ge=1, le=2, description="辩论轮数，1-2（最多两轮辩论）"
+    )
 
 
 @router.post("/upload")
@@ -50,8 +53,7 @@ async def upload_requirement(file: UploadFile = File(...)):
 
     session_id = uuid.uuid4().hex
     title = os.path.splitext(filename)[0]
-    create_session(session_id, title, filename)
-    save_document(session_id, filename, content)
+    create_session(session_id, title, filename, content)
 
     return {
         "session_id": session_id,
@@ -77,26 +79,24 @@ def start_review(session_id: str, payload: ReviewRequest | None = None):
 
     rounds = payload.rounds if payload else 2
     update_session_status(session_id, "running")
+    set_session_rounds(session_id, rounds)
     try:
-        result = run_review(document["content"], rounds=rounds)
+        result = run_review_session(session_id, rounds=rounds)
     except RuntimeError as exc:
+        clear_session_results(session_id)
         update_session_status(session_id, "failed")
         raise HTTPException(status_code=502, detail=str(exc))
-
-    for item in result["messages"]:
-        save_message(
-            session_id,
-            item["round"],
-            item["agent"],
-            item["agent_name"],
-            item["content"],
-        )
-    update_session_status(session_id, "done", final_report=result["report"])
+    except Exception:
+        clear_session_results(session_id)
+        update_session_status(session_id, "failed")
+        raise
 
     return {
         "session_id": session_id,
         "status": "done",
+        "verdict": result["verdict"],
         "messages": result["messages"],
+        "votes": result["votes"],
         "report": result["report"],
     }
 
@@ -116,6 +116,7 @@ def get_session_detail(session_id: str):
         "session": session,
         "document": document["content"] if document else None,
         "messages": get_messages(session_id),
+        "votes": get_votes(session_id),
     }
 
 
