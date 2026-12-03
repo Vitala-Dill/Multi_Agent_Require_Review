@@ -2,6 +2,8 @@
 
 import sqlite3
 
+import pytest
+
 import database
 
 
@@ -83,3 +85,85 @@ def test_migration_does_not_touch_existing_verdict(isolated_db_path):
     assert session["verdict"] == "通过"
     assert session["final_report"] is None
     assert session["rounds"] == 2
+
+
+def test_review_vote_table_has_expected_columns(db):
+    columns = _table_columns(db, "review_vote")
+
+    assert {
+        "id",
+        "session_id",
+        "agent",
+        "agent_name",
+        "vote",
+        "vote_comment",
+        "create_time",
+    } <= columns
+
+
+def test_review_vote_indexes_exist(db):
+    with sqlite3.connect(db) as conn:
+        indexes = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type = 'index' AND tbl_name = 'review_vote'"
+            )
+        }
+
+    assert "idx_review_vote_session" in indexes
+    assert "uq_review_vote_agent" in indexes
+
+
+def test_vote_unique_per_session_agent(db):
+    database.create_session("s-vote-1", "会话 1", "a.md", "正文")
+    database.create_session("s-vote-2", "会话 2", "b.md", "正文")
+
+    with database.get_conn() as conn:
+        conn.execute(
+            "INSERT INTO review_vote "
+            "(session_id, agent, agent_name, vote, vote_comment, create_time) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            ("s-vote-1", "product", "产品经理", "通过", "需求完整", database.now()),
+        )
+
+    with pytest.raises(sqlite3.IntegrityError):
+        with database.get_conn() as conn:
+            conn.execute(
+                "INSERT INTO review_vote "
+                "(session_id, agent, agent_name, vote, vote_comment, create_time) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                ("s-vote-1", "product", "产品经理", "不通过", "重复投票", database.now()),
+            )
+
+    with database.get_conn() as conn:
+        conn.execute(
+            "INSERT INTO review_vote "
+            "(session_id, agent, agent_name, vote, vote_comment, create_time) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            ("s-vote-2", "product", "产品经理", "通过", "另一会话可投", database.now()),
+        )
+
+
+def test_review_vote_foreign_key_is_enforced(db):
+    with pytest.raises(sqlite3.IntegrityError):
+        with database.get_conn() as conn:
+            conn.execute(
+                "INSERT INTO review_vote "
+                "(session_id, agent, agent_name, vote, vote_comment, create_time) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                ("missing", "product", "产品经理", "通过", "无会话", database.now()),
+            )
+
+
+def test_init_db_idempotent_with_review_vote(db):
+    database.init_db()
+    database.init_db()
+
+    with sqlite3.connect(db) as conn:
+        tables = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+
+    assert "review_vote" in tables
