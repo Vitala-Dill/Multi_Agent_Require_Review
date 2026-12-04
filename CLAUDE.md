@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-基于大模型的多智能体需求文档评审系统（当前通过 Anthropic 兼容端点接入 DeepSeek `deepseek-flash`）。**需求基线为 `docs/PROJECT_PRD_V1.md`（V1.4）**：目标形态是四个评审角色（产品经理、系统架构师、测试工程师、用户体验设计师）按固定顺序依次陈述、再进行一轮交叉辩论，由评审主席读取需求文档与全部发言，汇总问题、模拟四位专家投票，输出四段式 Markdown 报告与投票 JSON；程序解析 JSON、计算结论并把“评审最终结论”追加到报告。当前代码已实现四位评审、两轮流程、主席 JSON 投票、四段报告结构校验、投票校验重试、`verdict`、原子状态抢占、同步评审、模型调用预算与 token/耗时日志、`MAX_DOC_CHARS` 与原生静态前端；前端提供会话列表、上传、会议详情、投票/结论/报告与 Markdown 导出。文档、Prompt、界面文案和代码注释均使用中文，新增内容应保持一致。
+基于大模型的多智能体需求文档评审系统（当前通过 Anthropic 兼容端点接入 DeepSeek `deepseek-flash`）。**需求基线为 `docs/PROJECT_PRD_V1.md`（V1.5）**：目标形态是四个评审角色（产品经理、系统架构师、测试工程师、用户体验设计师）按固定顺序依次陈述、再进行一轮交叉辩论，由评审主席读取需求文档与全部发言，汇总问题、模拟四位专家投票，输出四段式 Markdown 报告与投票 JSON；程序解析 JSON、计算结论并把“评审最终结论”追加到报告。当前代码已实现四位评审、两轮流程、主席 JSON 投票、四段报告结构校验、投票校验重试、`verdict`、原子状态抢占、同步评审、模型调用预算与 token/耗时日志、`MAX_DOC_CHARS` 与原生静态前端；前端提供会话列表、上传、会议详情、投票/结论/报告与 Markdown 导出。文档、Prompt、界面文案和代码注释均使用中文，新增内容应保持一致。
 
 ## 常用命令
 
@@ -44,15 +44,15 @@ RUN_REAL_E2E=1 python -m pytest tests/test_e2e_deepseek.py -q
 关键设计点：
 
 - **API 调用不走 SDK**：`agent/agent_service.py` 用 `requests` 直接 POST `{ANTHROPIC_BASE_URL}/v1/messages`，兼容 Anthropic 协议；当前 `.env` 指向 DeepSeek 的 `https://api.deepseek.com/anthropic`，模型为 `deepseek-flash`。请求同时发送 `x-api-key` 与 `Authorization: Bearer`，便于兼容不同代理/端点。配置在 `main.py` 和 `agent_service.py` 中分别 `load_dotenv()`；缺少 API Key 时在 `call_claude` 内直接报错。
-- **评审同步执行**：`POST /api/review/{session_id}` 先校验会话与文档，再用 `claim_session()` 原子抢占；成功后同步调用 `run_review(document, rounds)`，模型调用期间不持有数据库连接；成功用 `save_review_result()` 一次性写入消息、4 张票、报告与结论并置 `done`，返回 200。4 位评审按固定顺序依次发言，每位看到此前全部发言；`rounds=2` 时进行第 1 轮陈述 + 第 2 轮辩论，再调用主席 1 次，共 9 次；`rounds=1` 只跑第 1 轮，共 5 次。`rounds` 仅允许 1-2 的严格整数，传 3、字符串或布尔值返回 400。主席输出的投票 JSON、票数、角色顺序、枚举或理由校验失败时，会用修正提示重试 1 次。超时由 `CLAUDE_TIMEOUT` 控制（单次调用）。模型/网络/输出校验/保存失败时，`clear_session_results()` + `mark_session_failed()` 清理并返回 502；清理异常只记服务端日志，不覆盖原始 502。
+- **评审同步执行**：`POST /api/review/{session_id}` 先校验会话与文档，再用 `claim_session()` 原子抢占；成功后同步调用 `run_review(document, rounds)`，模型调用期间不持有数据库连接；成功用 `save_review_result()` 一次性写入消息、4 张票、报告与结论并置 `done`，返回 200。4 位评审按固定顺序依次发言，每位看到此前全部发言；`rounds=2` 时进行第 1 轮陈述 + 第 2 轮辩论，再调用主席 1 次，共 9 次；`rounds=1` 只跑第 1 轮，共 5 次。`rounds` 仅允许 1-2 的严格整数，传 3、字符串或布尔值返回 400。主席输出的投票 JSON、票数、角色顺序、枚举或理由校验失败时，会用修正提示重试 1 次。超时由 `CLAUDE_TIMEOUT` 控制（单次调用）；单次评审总时长由 `REVIEW_TIMEOUT` 控制（默认 900 秒），每次调用超时取两者较小值，超出总时长立即终止并清理。模型/网络/输出校验/保存失败时，`clear_session_results()` + `mark_session_failed()` 清理并返回 502；清理异常只记服务端日志，不覆盖原始 502。
 - **模型调用与主席输出**：所有模型调用通过 `call_agent(agent_key, stage, user_prompt)`（`stage` 为 `round1`/`round2`/`report`/`report_retry`，仅用于测试替身定位）；它取 `AGENTS[agent_key]["system"]` 调用 `call_claude`，不捕获网络异常。主席输出必须包含且仅包含一次 `<!--VOTES_JSON-->`：标记前为报告，须按 `评审概述 → 主要风险清单 → 优化建议清单 → 投票汇总` 顺序包含四段（接受 `## 评审概述` 与 `## 一、评审概述` 两种标题）；标记后为投票 JSON，必须是字典；4 张票的角色顺序固定为 `product → architect → tester → ux`，乱序、重复、未知角色、非法枚举或空/标签理由直接失败。切分、四段结构或投票校验失败时用修正提示重试 1 次（`report_retry`），第二次仍失败抛 `RuntimeError`；`requests` 网络异常与缺少 API Key 不进入重试。
-- **调用上限与可观测性**：`run_review()` 通过 `call_budget()` 建立单次评审预算（`MAX_MODEL_CALLS`，默认 10），`call_claude()` 在发请求前消费一次额度；超出直接抛 `RuntimeError` 并走 502 清理。`REPORT_RETRY_LIMIT` 固定为 1，仅主席输出校验失败会重试；网络/鉴权/HTTP 非 200 不重试。每次调用输出一行 JSON 日志（`event=model_call`，含 agent、stage、model、thinking、input/output tokens、elapsed_ms、call_index/limit），每次评审输出 `event=review_summary` 汇总调用数、token 与总耗时。DeepSeek 默认 `MODEL_THINKING=disabled`，避免 thinking 占用报告输出预算。
+- **调用上限与可观测性**：`run_review()` 通过 `call_budget()` 建立单次评审预算（`MAX_MODEL_CALLS`，默认 10；`REVIEW_TIMEOUT`，默认 900 秒），`call_claude()` 在发请求前消费一次额度并检查剩余时长；超出直接抛 `RuntimeError` 并走 502 清理。`REPORT_RETRY_LIMIT` 固定为 1，仅主席输出校验失败会重试；网络/鉴权/HTTP 非 200 不重试；HTTP 非 200 只返回固定中文提示，不回传上游响应体。每次调用输出一行 JSON 日志（`event=model_call`，含 agent、stage、model、thinking、input/output tokens、elapsed_ms、call_index/limit），每次评审输出 `event=review_summary` 汇总调用数、token 与总耗时。DeepSeek 默认 `MODEL_THINKING=disabled`，避免 thinking 占用报告输出预算。
 - **`run_review()` 不写数据库**，返回 `{messages, votes, report, verdict}`；它直接编排 `run_round1`/`run_round2`/`generate_report`，不访问数据库。`run_review_session()` 保留为边生成边写消息的辅助函数；接口层使用 `run_review()` + `save_review_result()` 一次性持久化。
 - **会话状态机**：`pending → running → done | failed`。仅 `pending`/`failed` 可启动复审；`running` 返回 409，`done` 也返回 409（需重新上传）。启动通过 `database.claim_session()` 的原子条件更新（`UPDATE ... WHERE status IN ('pending','failed')` 并检查 `rowcount`）抢占，成功时进入 `running` 并清理上一次失败留下的消息与投票；同步评审成功后置 `done`，失败清理后置 `failed`，避免并发重复启动。
 - **Prompt 模板约束**：`agent/prompts.py` 中的模板通过 `str.format` 填充，仅允许占位符 `{document}`、`{history}`、`{opinions}`、`{discussion}`。模板正文中**不能出现其他花括号**，否则会抛 KeyError/ValueError。主席输出四段报告与 4 张票的投票 JSON（以 `<!--VOTES_JSON-->` 标记），JSON 字段说明只放在不参与格式化的 System Prompt 中；程序解析 JSON、计算结论并把“评审最终结论”追加为第五段。若后续轮次模板需要 JSON 示例，必须改用 `string.Template`（`$document` 等占位符）或双花括号转义。
 - **角色定义单一来源**：所有 Agent 的 system prompt 和轮次模板都在 `agent/prompts.py` 的 `AGENTS` 字典中；`agent_service.py` 的 `REVIEWER_KEYS`/`MODERATOR_KEY` 决定执行顺序。新增评审角色需同时改这两处。当前已包含 `ux`（用户体验设计师）角色；主席负责汇总、模拟四位专家投票并输出报告。
 - **上传限制**（`api/routes.py`）：仅 `.md`/`.markdown`/`.txt`，UTF-8 编码，≤2MB，非空，正文 ≤`max_doc_chars()`；`MAX_DOC_CHARS` 每次请求读取，默认 30000，空串/非整数/≤0 回退默认值，超限返回 400。
-- **前端是原生静态页面**：`static/index.html` + `static/styles.css` + `static/app.js`，无构建、无第三方依赖；`main.py` 挂载 `/static` 并在 `/` 返回页面。页面包含会话列表、拖拽/点击上传、会议页（5 个智能体、轮次发言、四行投票汇总、结论、最终报告）与 Markdown 导出。评审为同步请求：按钮 loading 并禁用，成功刷新详情，409/502 直接展示后端中文 `detail`；动态内容统一用 `textContent` 写入。
+- **前端是原生静态页面**：`static/index.html` + `static/styles.css` + `static/app.js`，无构建、无第三方依赖；`main.py` 挂载 `/static` 并在 `/` 返回页面。页面包含会话列表、拖拽/点击上传、会议页（5 个智能体、轮次发言、四行投票汇总、结论、最终报告）与 Markdown 导出。评审为同步请求：按钮 loading 并禁用，显示已用时，20 分钟无响应时前端提示超时；`running` 状态每 5 秒自动刷新详情，完成后停止；成功刷新详情，409/502 直接展示后端中文 `detail`；动态内容统一用 `textContent` 写入。
 
 ## 数据层（database.py）
 
@@ -62,7 +62,7 @@ RUN_REAL_E2E=1 python -m pytest tests/test_e2e_deepseek.py -q
 - `agent_message`：每轮每条意见，`round` + `agent` + `agent_name`
 - `review_vote`：4 张模拟专家票，`agent` + `agent_name` + `vote` + `vote_comment`，`(session_id, agent)` 唯一
 
-`init_db()` 使用 `CREATE TABLE IF NOT EXISTS` 创建三张表；`get_conn()` 每次连接启用 `PRAGMA foreign_keys = ON`。PRD V1.4 不使用 `issues` 表，也不保存逐议题投票。
+`init_db()` 使用 `CREATE TABLE IF NOT EXISTS` 创建三张表；`get_conn()` 每次连接启用 `PRAGMA foreign_keys = ON`。PRD V1.5 不使用 `issues` 表，也不保存逐议题投票。
 
 表通过 `init_db()` 在 FastAPI lifespan 中创建；所有访问走 `get_conn()` 上下文管理器（自动 commit/close）。状态流转使用 `claim_session()`（单条条件 UPDATE 抢占并清空旧结果）与 `mark_session_failed()`（评审失败时置 `failed` 并清空报告与结论）。
 
@@ -80,9 +80,9 @@ RUN_REAL_E2E=1 python -m pytest tests/test_e2e_deepseek.py -q
 
 ## 配置项（.env）
 
-`ANTHROPIC_API_KEY`（必填）、`CLAUDE_MODEL`（默认 `claude-opus-5-5`，当前部署 `deepseek-flash`）、`ANTHROPIC_BASE_URL`（默认 `https://api.anthropic.com`，当前部署 `https://api.deepseek.com/anthropic`）、`CLAUDE_MAX_TOKENS`（默认 4096，当前部署 8192）、`CLAUDE_TIMEOUT`（默认 180）、`MODEL_THINKING`（默认 `disabled`）、`MAX_MODEL_CALLS`（默认 10）、`LOG_LEVEL`（默认 `INFO`）、`DB_PATH`（默认 `review.db`）、`MAX_DOC_CHARS`（默认 30000）。缺少 API Key 时启动接口在首次模型调用时收到 `RuntimeError`，清理半成品、将会话标记为 `failed` 并返回 502。
+`ANTHROPIC_API_KEY`（必填）、`CLAUDE_MODEL`（默认 `claude-opus-5-5`，当前部署 `deepseek-flash`）、`ANTHROPIC_BASE_URL`（默认 `https://api.anthropic.com`，当前部署 `https://api.deepseek.com/anthropic`）、`CLAUDE_MAX_TOKENS`（默认 4096，当前部署 8192）、`CLAUDE_TIMEOUT`（默认 180）、`REVIEW_TIMEOUT`（默认 900）、`MODEL_THINKING`（默认 `disabled`）、`MAX_MODEL_CALLS`（默认 10）、`LOG_LEVEL`（默认 `INFO`）、`DB_PATH`（默认 `review.db`）、`MAX_DOC_CHARS`（默认 30000）。缺少 API Key 时启动接口在首次模型调用时收到 `RuntimeError`，清理半成品、将会话标记为 `failed` 并返回 502。
 
-需求基线位于 `docs/PROJECT_PRD_V1.md`（V1.4）；`docs/项目设计文档.md` 为 V0 初稿，内容已整合并保留作历史版本。
+需求基线位于 `docs/PROJECT_PRD_V1.md`（V1.5）；`docs/项目设计文档.md` 为 V0 初稿，内容已整合并保留作历史版本。
 
 ## 工作流约定（个人习惯）
 

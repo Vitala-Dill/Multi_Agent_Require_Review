@@ -19,7 +19,7 @@
 
 - 语言：所有文档中文；配置注释中文。
 - 事实来源：`CLAUDE.md` 只写代码中真实存在的行为与命令，不写计划中的未来能力。
-- 配置精确值：`CLAUDE_MODEL` 默认 `claude-opus-5-5`（当前部署 `deepseek-flash`）；`CLAUDE_MAX_TOKENS` 默认 `4096`（当前部署 `8192`）；`CLAUDE_TIMEOUT` 默认 `180`；`MODEL_THINKING` 默认 `disabled`；`MAX_MODEL_CALLS` 默认 `10`；`LOG_LEVEL` 默认 `INFO`；`MAX_DOC_CHARS` 默认 `30000`；`DB_PATH` 默认 `review.db`；`ANTHROPIC_BASE_URL` 默认 `https://api.anthropic.com`（当前部署 `https://api.deepseek.com/anthropic`）。
+- 配置精确值：`CLAUDE_MODEL` 默认 `claude-opus-5-5`（当前部署 `deepseek-flash`）；`CLAUDE_MAX_TOKENS` 默认 `4096`（当前部署 `8192`）；`CLAUDE_TIMEOUT` 默认 `180`；`REVIEW_TIMEOUT` 默认 `900`；`MODEL_THINKING` 默认 `disabled`；`MAX_MODEL_CALLS` 默认 `10`；`LOG_LEVEL` 默认 `INFO`；`MAX_DOC_CHARS` 默认 `30000`；`DB_PATH` 默认 `review.db`；`ANTHROPIC_BASE_URL` 默认 `https://api.anthropic.com`（当前部署 `https://api.deepseek.com/anthropic`）。
 - 安全：`.env.example` 只放占位值，不得包含真实 Key；真实 `.env` 不得提交。
 - 测试命令：统一使用 `python -m pytest`；不得声称存在 CI、lint 或格式化工具。
 - 提交门禁：文档改动必须先自审并向用户呈现结论，用户批准后才能 commit / push。
@@ -85,6 +85,7 @@
   - `CLAUDE_MODEL=deepseek-flash`
   - `CLAUDE_MAX_TOKENS=8192`
   - `CLAUDE_TIMEOUT=180`
+  - `REVIEW_TIMEOUT=900`
   - `MODEL_THINKING=disabled`
   - `MAX_MODEL_CALLS=10`
   - `LOG_LEVEL=INFO`

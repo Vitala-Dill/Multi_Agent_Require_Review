@@ -18,12 +18,12 @@
 - 语言：界面、Prompt、报告、错误提示、代码注释一律中文。
 - 运行环境：Python 3.10+；SQLite 使用标准库 `sqlite3`，不引入 ORM。
 - 依赖：不新增运行时依赖；测试依赖仅 `pytest` 与 `httpx`，写入 `requirements-dev.txt`。
-- 配置精确值：`CLAUDE_MODEL` 默认 `claude-opus-5-5`（当前部署 `deepseek-flash`）；`CLAUDE_MAX_TOKENS` 默认 `4096`（当前部署 `8192`）；`CLAUDE_TIMEOUT` 默认 `180`；`MODEL_THINKING` 默认 `disabled`；`MAX_MODEL_CALLS` 默认 `10`；`LOG_LEVEL` 默认 `INFO`；`MAX_DOC_CHARS` 默认 `30000`；`DB_PATH` 默认 `review.db`。
+- 配置精确值：`CLAUDE_MODEL` 默认 `claude-opus-5-5`（当前部署 `deepseek-flash`）；`CLAUDE_MAX_TOKENS` 默认 `4096`（当前部署 `8192`）；`CLAUDE_TIMEOUT` 默认 `180`；`REVIEW_TIMEOUT` 默认 `900`；`MODEL_THINKING` 默认 `disabled`；`MAX_MODEL_CALLS` 默认 `10`；`LOG_LEVEL` 默认 `INFO`；`MAX_DOC_CHARS` 默认 `30000`；`DB_PATH` 默认 `review.db`。
 - 上传限制：`.md` / `.markdown` / `.txt`；≤2MB；UTF-8；非空；正文 ≤30000 字符。
 - 评审角色 key：`product`、`architect`、`tester`、`ux`；主席 `moderator`；展示名固定为产品经理、系统架构师、测试工程师、用户体验设计师、评审主席。
 - 枚举：会话状态 `pending` / `running` / `done` / `failed`；投票与结论 `通过` / `有条件通过` / `不通过`。
 - 票务规则：每次评审恰好 4 张模拟专家票，角色为 `product` / `architect` / `tester` / `ux`；结论由程序按固定规则计算。
-- 调用规模：`rounds=1` 为 5 次；`rounds=2` 为 9 次；报告校验失败重试上限 1 次；`MAX_MODEL_CALLS` 默认 10 为硬上限，网络错误不重试。
+- 调用规模：`rounds=1` 为 5 次；`rounds=2` 为 9 次；报告校验失败重试上限 1 次；`MAX_MODEL_CALLS` 默认 10 为硬上限；`REVIEW_TIMEOUT` 默认 900 秒为总时长硬上限；网络错误不重试。
 - 安全：`ANTHROPIC_API_KEY` 仅存服务端 `.env`，不得出现在前端、日志、响应或导出中。
 - 数据访问：一律通过 `database.get_conn()`；模型调用期间不持有数据库连接。
 - 测试：单元与接口测试不得发起真实网络请求；所有测试使用临时数据库，不得写入仓库根目录的 `review.db`。
