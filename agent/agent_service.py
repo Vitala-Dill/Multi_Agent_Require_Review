@@ -141,9 +141,10 @@ def _strip_code_fence(text: str) -> str:
 
 
 def validate_votes(payload: dict) -> list[dict]:
-    """校验主席输出的 4 张模拟票并返回固定顺序的规范化列表。
+    """校验主席输出的 4 张模拟票，按固定角色顺序返回规范化列表。
 
     纯函数：不读写数据库、不调用模型、不读取环境变量，也不修改入参。
+    角色顺序必须与 REVIEWER_KEYS 一致，不做静默排序。
     """
     if not isinstance(payload, dict):
         raise RuntimeError("投票 JSON 不是有效的对象")
@@ -189,8 +190,10 @@ def validate_votes(payload: dict) -> list[dict]:
             }
         )
 
-    order = {key: index for index, key in enumerate(REVIEWER_KEYS)}
-    normalized.sort(key=lambda entry: order[entry["agent"]])
+    if [item["agent"] for item in normalized] != REVIEWER_KEYS:
+        raise RuntimeError(
+            "投票角色顺序必须为 product、architect、tester、ux"
+        )
     return normalized
 
 

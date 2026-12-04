@@ -87,12 +87,11 @@ def test_validate_rejects_duplicate_agent():
         agent_service.validate_votes(_payload(votes))
 
 
-def test_validate_sorts_to_fixed_order():
+def test_validate_rejects_wrong_order():
     votes = list(reversed(_payload()["votes"]))
 
-    result = agent_service.validate_votes({"votes": votes})
-
-    assert [item["agent"] for item in result] == ROLE_ORDER
+    with pytest.raises(RuntimeError, match="顺序"):
+        agent_service.validate_votes({"votes": votes})
 
 
 def test_validate_rejects_unknown_agent():
@@ -295,7 +294,7 @@ def test_verdict_distribution():
 
 @pytest.mark.parametrize("values", COMBINATIONS)
 def test_validate_then_compute_roundtrip(values):
-    payload = {"votes": list(reversed(_votes_from_values(list(values))))}
+    payload = {"votes": _votes_from_values(list(values))}
 
     normalized = agent_service.validate_votes(payload)
 
@@ -323,7 +322,6 @@ def test_voting_functions_are_io_free(monkeypatch):
 def test_parse_moderator_output_delegates_to_validate_votes(monkeypatch):
     votes = _payload()["votes"]
     votes[0]["vote"] = " 通过 "
-    votes.reverse()
     text = (
         "## 评审概述\n\n内容\n\n<!--VOTES_JSON-->\n"
         + json.dumps({"votes": votes}, ensure_ascii=False)

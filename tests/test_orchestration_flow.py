@@ -135,6 +135,30 @@ def test_report_prompt_contains_all_messages(fake_agent):
         assert item["agent_name"] in prompt
 
 
+def test_generate_report_reuses_vote_rules(fake_agent, monkeypatch):
+    fake_agent.set_default("report", _output())
+    calls = {"validate": 0, "verdict": 0}
+    original_validate = agent_service.validate_votes
+    original_verdict = agent_service.compute_verdict
+
+    def spy_validate(payload):
+        calls["validate"] += 1
+        return original_validate(payload)
+
+    def spy_verdict(votes):
+        calls["verdict"] += 1
+        return original_verdict(votes)
+
+    monkeypatch.setattr(agent_service, "validate_votes", spy_validate)
+    monkeypatch.setattr(agent_service, "compute_verdict", spy_verdict)
+
+    result = agent_service.generate_report("需求文档正文", _messages())
+
+    assert calls == {"validate": 1, "verdict": 1}
+    assert result["verdict"] == original_verdict(result["votes"])
+
+
+
 # 任务 6：总流程与调用规模
 
 

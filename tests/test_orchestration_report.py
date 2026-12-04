@@ -6,7 +6,6 @@ import pytest
 
 from agent import agent_service
 
-ROLE_ORDER = ["product", "architect", "tester", "ux"]
 REPORT_SECTIONS = ("评审概述", "主要风险清单", "优化建议清单", "投票汇总")
 VOTES_MARKER = "<!--VOTES_JSON-->"
 
@@ -119,112 +118,16 @@ def test_build_report_prompt_contains_document_and_messages():
         assert item["agent_name"] in prompt
 
 
-# 任务 4：投票校验（复用）与结论追加
-
-ROLE_NAMES = {
-    "product": "产品经理",
-    "architect": "系统架构师",
-    "tester": "测试工程师",
-    "ux": "用户体验设计师",
-}
+# 任务 4：结论追加（投票校验与结论规则由计票规则阶段的测试覆盖）
 
 
-def _vote_list(values: list[str] | None = None) -> list[dict]:
-    values = values or ["通过", "有条件通过", "不通过", "通过"]
-    return [
-        {
-            "agent": agent,
-            "vote": vote,
-            "reason": f"{ROLE_NAMES[agent]}的具体投票理由",
-        }
-        for agent, vote in zip(ROLE_ORDER, values)
-    ]
-
-
-def test_validate_votes_accepts_four_in_order():
-    votes = agent_service.validate_votes({"votes": _vote_list()})
-
-    assert [item["agent"] for item in votes] == ROLE_ORDER
-    assert [item["agent_name"] for item in votes] == [
-        ROLE_NAMES[key] for key in ROLE_ORDER
-    ]
-    assert [item["vote"] for item in votes] == [
-        "通过",
-        "有条件通过",
-        "不通过",
-        "通过",
-    ]
-
-
-def test_validate_votes_rejects_wrong_count():
-    for count in (3, 5):
-        votes = [_vote_list()[index % len(ROLE_ORDER)] for index in range(count)]
-        with pytest.raises(RuntimeError, match="4"):
-            agent_service.validate_votes({"votes": votes})
-
-
-def test_validate_votes_rejects_duplicate_agent():
-    votes = [
-        _vote_list()[0],
-        _vote_list()[0],
-        _vote_list()[2],
-        _vote_list()[3],
-    ]
-
-    with pytest.raises(RuntimeError, match="重复"):
-        agent_service.validate_votes({"votes": votes})
-
-
-def test_validate_votes_normalizes_wrong_order():
-    votes = list(reversed(_vote_list()))
-
-    normalized = agent_service.validate_votes({"votes": votes})
-
-    assert [item["agent"] for item in normalized] == ROLE_ORDER
-
-
-def test_validate_votes_rejects_invalid_vote():
-    votes = _vote_list()
-    votes[0]["vote"] = "弃权"
-
-    with pytest.raises(RuntimeError, match="投票值不合法"):
-        agent_service.validate_votes({"votes": votes})
-
-
-def test_validate_votes_rejects_empty_reason():
-    votes = _vote_list()
-    votes[0]["reason"] = "   "
-
-    with pytest.raises(RuntimeError, match="理由为空"):
-        agent_service.validate_votes({"votes": votes})
-
-
-def test_validate_votes_rejects_label_only_reason():
-    votes = _vote_list()
-    votes[0]["reason"] = "通过"
-
-    with pytest.raises(RuntimeError, match="过于简略"):
-        agent_service.validate_votes({"votes": votes})
-
-
-def test_compute_verdict_covers_key_combinations():
-    cases = [
-        (["通过"] * 4, "通过"),
-        (["有条件通过", "通过", "通过", "通过"], "有条件通过"),
-        (["有条件通过"] * 4, "有条件通过"),
-        (["不通过", "不通过", "通过", "通过"], "不通过"),
-        (["不通过", "不通过", "不通过", "通过"], "不通过"),
-        (["不通过", "有条件通过", "通过", "通过"], "有条件通过"),
-    ]
-
-    for values, expected in cases:
-        votes = agent_service.validate_votes({"votes": _vote_list(values)})
-        assert agent_service.compute_verdict(votes) == expected
+def _validated_votes() -> tuple[list[dict], str]:
+    votes = agent_service.validate_votes({"votes": _votes()})
+    return votes, agent_service.compute_verdict(votes)
 
 
 def test_append_conclusion_contains_verdict_and_counts():
-    votes = agent_service.validate_votes({"votes": _vote_list()})
-    verdict = agent_service.compute_verdict(votes)
+    votes, verdict = _validated_votes()
 
     result = agent_service.append_conclusion(_report(), votes, verdict)
 
@@ -240,11 +143,20 @@ def test_append_conclusion_contains_verdict_and_counts():
 
 
 def test_append_conclusion_does_not_include_raw_json():
-    votes = agent_service.validate_votes({"votes": _vote_list()})
-    verdict = agent_service.compute_verdict(votes)
+    votes, verdict = _validated_votes()
 
     result = agent_service.append_conclusion(_report(), votes, verdict)
 
     assert VOTES_MARKER not in result
     assert '"votes"' not in result
+
+
+def test_append_conclusion_replaces_model_written_conclusion():
+    votes, verdict = _validated_votes()
+    report = _report() + "\n\n最终结论：模型自行输出的结论"
+
+    result = agent_service.append_conclusion(report, votes, verdict)
+
+    assert "模型自行输出的结论" not in result
+    assert result.count("最终结论：") == 1
 
