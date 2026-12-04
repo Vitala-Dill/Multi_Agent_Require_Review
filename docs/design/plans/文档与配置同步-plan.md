@@ -19,7 +19,7 @@
 
 - 语言：所有文档中文；配置注释中文。
 - 事实来源：`CLAUDE.md` 只写代码中真实存在的行为与命令，不写计划中的未来能力。
-- 配置精确值：`CLAUDE_MODEL` 默认 `claude-opus-5-5`；`CLAUDE_MAX_TOKENS` 默认 `4096`；`CLAUDE_TIMEOUT` 默认 `180`；`MAX_DOC_CHARS` 默认 `30000`；`DB_PATH` 默认 `review.db`；`ANTHROPIC_BASE_URL` 默认 `https://api.anthropic.com`。
+- 配置精确值：`CLAUDE_MODEL` 默认 `claude-opus-5-5`（当前部署 `deepseek-flash`）；`CLAUDE_MAX_TOKENS` 默认 `4096`（当前部署 `8192`）；`CLAUDE_TIMEOUT` 默认 `180`；`MODEL_THINKING` 默认 `disabled`；`MAX_MODEL_CALLS` 默认 `10`；`LOG_LEVEL` 默认 `INFO`；`MAX_DOC_CHARS` 默认 `30000`；`DB_PATH` 默认 `review.db`；`ANTHROPIC_BASE_URL` 默认 `https://api.anthropic.com`（当前部署 `https://api.deepseek.com/anthropic`）。
 - 安全：`.env.example` 只放占位值，不得包含真实 Key；真实 `.env` 不得提交。
 - 测试命令：统一使用 `python -m pytest`；不得声称存在 CI、lint 或格式化工具。
 - 提交门禁：文档改动必须先自审并向用户呈现结论，用户批准后才能 commit / push。
@@ -81,10 +81,13 @@
 - 消费：`main.py`、`agent/agent_service.py`、`database.py`、`api/routes.py` 中读取的环境变量。
 - 产出：`.env.example` 包含以下键与中文注释，值使用占位或默认值：
   - `ANTHROPIC_API_KEY=`（留空并注明必填）
-  - `ANTHROPIC_BASE_URL=https://api.anthropic.com`
-  - `CLAUDE_MODEL=claude-opus-5-5`
-  - `CLAUDE_MAX_TOKENS=4096`
+  - `ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic`
+  - `CLAUDE_MODEL=deepseek-flash`
+  - `CLAUDE_MAX_TOKENS=8192`
   - `CLAUDE_TIMEOUT=180`
+  - `MODEL_THINKING=disabled`
+  - `MAX_MODEL_CALLS=10`
+  - `LOG_LEVEL=INFO`
   - `DB_PATH=review.db`
   - `MAX_DOC_CHARS=30000`
 - 约束：不得包含真实 Key；`.env` 必须继续被 `.gitignore` 忽略；`.env.example` 必须被跟踪。
