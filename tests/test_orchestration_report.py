@@ -75,6 +75,27 @@ def test_validate_report_sections_accepts_four():
     agent_service.validate_report_sections(_report())
 
 
+def test_validate_report_sections_accepts_chinese_numbering():
+    text = "\n\n".join(
+        f"## {number}、{section}\n\n这里是{section}的内容。"
+        for number, section in zip(("一", "二", "三", "四"), REPORT_SECTIONS)
+    )
+
+    agent_service.validate_report_sections(text)
+
+
+def test_validate_report_sections_numbered_wrong_order_raises():
+    text = (
+        "## 一、主要风险清单\n\n风险内容。\n\n"
+        "## 二、评审概述\n\n概述内容。\n\n"
+        "## 三、优化建议清单\n\n建议内容。\n\n"
+        "## 四、投票汇总\n\n汇总内容。"
+    )
+
+    with pytest.raises(RuntimeError, match="顺序"):
+        agent_service.validate_report_sections(text)
+
+
 def test_validate_report_sections_missing_one_raises():
     text = _report().replace("## 优化建议清单", "")
 

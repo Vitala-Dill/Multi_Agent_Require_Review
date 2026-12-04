@@ -7,6 +7,7 @@ import pytest
 import requests
 
 import database
+from agent import agent_service
 from agent.agent_service import VOTES_MARKER
 from api import routes
 
@@ -178,6 +179,10 @@ def test_start_output_error_marks_failed_and_cleans(client, fake_agent):
     assert session["verdict"] is None
     assert database.get_messages("s-output") == []
     assert database.get_votes("s-output") == []
+    stages = [call[1] for call in fake_agent.calls]
+    assert stages.count("report") == 1
+    assert stages.count("report_retry") == 1
+    assert stages.count("report_retry") == agent_service.REPORT_RETRY_LIMIT
 
 
 def test_start_network_error_maps_502(client, fake_agent, monkeypatch):
@@ -193,6 +198,9 @@ def test_start_network_error_maps_502(client, fake_agent, monkeypatch):
     assert "Traceback" not in detail
     assert "sk-test-secret-value" not in detail
     assert database.get_session("s-network")["status"] == "failed"
+    stages = [call[1] for call in fake_agent.calls]
+    assert stages == ["round1"]
+    assert "report_retry" not in stages
 
 
 def test_start_missing_api_key_maps_502(client, monkeypatch):

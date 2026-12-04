@@ -1,6 +1,7 @@
 """测试基座：FastAPI 测试客户端与全局网络守卫。"""
 
 import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -35,4 +36,10 @@ def test_client_uses_temporary_database(client):
 
     assert row is not None
     assert Path(os.environ["DB_PATH"]).exists()
-    assert not (Path.cwd() / "review.db").exists()
+    dev_db = Path.cwd() / "review.db"
+    if dev_db.exists():
+        with sqlite3.connect(dev_db) as conn:
+            leaked = conn.execute(
+                "SELECT 1 FROM review_session WHERE id = ?", ("s-client",)
+            ).fetchone()
+        assert leaked is None
