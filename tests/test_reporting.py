@@ -1,5 +1,7 @@
 """报告格式化与 Markdown 导出的纯函数测试。"""
 
+import copy
+
 import reporting
 
 
@@ -106,3 +108,144 @@ def test_conclusion_summary_states_program_calculation():
 
 def test_conclusion_summary_without_votes_returns_notice():
     assert reporting.format_conclusion_summary([], "通过") == "无投票记录"
+
+
+def _session(**overrides) -> dict:
+    session = {
+        "id": "sess-123",
+        "title": "需求评审示例",
+        "file_name": "req.md",
+        "created_at": "2026-12-04T08:00:00+00:00",
+        "status": "done",
+        "verdict": "有条件通过",
+        "final_report": "## 评审概述\n\n主席汇总的风险与建议正文。",
+        "rounds": 2,
+    }
+    session.update(overrides)
+    return session
+
+
+def _messages() -> list[dict]:
+    return [
+        {
+            "round": 1,
+            "agent": "product",
+            "agent_name": "产品经理",
+            "content": "第一轮产品意见",
+        },
+        {
+            "round": 1,
+            "agent": "architect",
+            "agent_name": "系统架构师",
+            "content": "第一轮架构意见",
+        },
+        {
+            "round": 2,
+            "agent": "product",
+            "agent_name": "产品经理",
+            "content": "第二轮产品意见",
+        },
+        {
+            "round": 2,
+            "agent": "ux",
+            "agent_name": "用户体验设计师",
+            "content": "第二轮体验意见",
+        },
+    ]
+
+
+def test_build_export_markdown_has_six_sections_in_order():
+    text = reporting.build_export_markdown(_session(), _messages(), _votes())
+
+    headings = [
+        "# 需求评审报告：需求评审示例",
+        "## 会议信息",
+        "## 最终结论",
+        "## 投票汇总",
+        "## 各轮发言",
+        "## 最终报告",
+        "## 待确认事项与下一步行动",
+    ]
+    positions = [text.index(heading) for heading in headings]
+
+    assert positions == sorted(positions)
+
+
+def test_build_export_markdown_includes_meeting_info():
+    text = reporting.build_export_markdown(_session(), _messages(), _votes())
+
+    assert "- 会话 ID：sess-123" in text
+    assert "- 源文件：req.md" in text
+    assert "- 创建时间：2026-12-04T08:00:00+00:00" in text
+    assert "- 结论：有条件通过" in text
+    assert "- 参与角色：产品经理、系统架构师、测试工程师、用户体验设计师" in text
+    assert "- 轮数：2" in text
+
+
+def test_build_export_markdown_includes_vote_table():
+    votes = _votes()
+
+    text = reporting.build_export_markdown(_session(), _messages(), votes)
+
+    assert reporting.format_vote_table(votes) in text
+
+
+def test_build_export_markdown_includes_all_messages_in_round_order():
+    messages = _messages()
+
+    text = reporting.build_export_markdown(_session(), messages, _votes())
+
+    for item in messages:
+        assert item["content"] in text
+    assert "### 第 1 轮 · 产品经理" in text
+    assert "### 第 2 轮 · 用户体验设计师" in text
+    assert text.index("第一轮产品意见") < text.index("第二轮产品意见")
+
+
+def test_build_export_markdown_keeps_final_report_verbatim():
+    session = _session()
+
+    text = reporting.build_export_markdown(session, _messages(), _votes())
+
+    assert session["final_report"] in text
+
+
+def test_build_export_markdown_handles_old_session():
+    session = _session(verdict="", final_report="")
+
+    text = reporting.build_export_markdown(session, [], [])
+
+    assert "**最终结论：未生成（旧会话）**" in text
+    assert "无投票记录" in text
+    assert "未生成评审报告" in text
+
+
+def test_build_export_markdown_drops_votes_json_block():
+    session = _session(
+        final_report='## 评审概述\n\n正文\n\n<!--VOTES_JSON-->\n{"votes": []}'
+    )
+
+    text = reporting.build_export_markdown(session, _messages(), _votes())
+
+    assert "VOTES_JSON" not in text
+    assert '"votes"' not in text
+    assert "正文" in text
+
+
+def test_build_export_markdown_does_not_leak_api_key(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-secret-value")
+
+    text = reporting.build_export_markdown(_session(), _messages(), _votes())
+
+    assert "sk-test-secret-value" not in text
+
+
+def test_build_export_markdown_does_not_mutate_inputs():
+    session = _session()
+    messages = _messages()
+    votes = _votes()
+    original = copy.deepcopy((session, messages, votes))
+
+    reporting.build_export_markdown(session, messages, votes)
+
+    assert (session, messages, votes) == original
