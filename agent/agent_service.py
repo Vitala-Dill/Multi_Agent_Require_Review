@@ -64,6 +64,16 @@ def call_claude(system_prompt: str, user_prompt: str) -> str:
     return text.strip()
 
 
+def call_agent(agent_key: str, stage: str, user_prompt: str) -> str:
+    """按角色取 System Prompt 调用模型，返回去空白文本。
+
+    stage 仅用于测试替身定位调用阶段，不参与模型请求；网络异常原样向上抛出。
+    """
+    # AGENTS[agent_key] 在角色未知时直接抛 KeyError，不吞成其他异常。
+    system_prompt = AGENTS[agent_key]["system"]
+    return call_claude(system_prompt, user_prompt).strip()
+
+
 def _opinion(agent_key: str, round_no: int, content: str) -> dict:
     return {
         "agent": agent_key,
