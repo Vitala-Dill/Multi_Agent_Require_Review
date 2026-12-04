@@ -1,6 +1,7 @@
 """接口层：会话列表、详情与 Markdown 导出。"""
 
 import database
+from reporting import build_export_markdown
 
 ROLE_ORDER = ["product", "architect", "tester", "ux"]
 ROLE_NAMES = {
@@ -147,3 +148,77 @@ def test_detail_legacy_session_returns_empty_votes(client):
     assert body["document"] == "旧正文"
     assert body["messages"] == []
     assert body["votes"] == []
+
+
+def test_export_returns_markdown_with_filename(client):
+    _create_done("s-export")
+
+    response = client.get("/api/sessions/s-export/export")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/markdown; charset=utf-8"
+    assert (
+        response.headers["content-disposition"]
+        == 'attachment; filename="review_s-export.md"'
+    )
+    expected = build_export_markdown(
+        database.get_session("s-export"),
+        database.get_messages("s-export"),
+        database.get_votes("s-export"),
+    )
+    assert response.text == expected
+
+
+def test_export_contains_sections_in_order(client):
+    _create_done("s-export-sections")
+
+    text = client.get("/api/sessions/s-export-sections/export").text
+
+    headings = [
+        "# 需求评审报告：评审会话",
+        "## 会议信息",
+        "## 最终结论",
+        "## 投票汇总",
+        "## 各轮发言",
+        "## 最终报告",
+        "## 待确认事项与下一步行动",
+    ]
+    positions = [text.index(heading) for heading in headings]
+    assert positions == sorted(positions)
+
+
+def test_export_missing_session_returns_404(client):
+    response = client.get("/api/sessions/not-exist/export")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "会话不存在"
+
+
+def test_export_without_report_returns_400(client):
+    database.create_session("s-no-report", "未评审", "需求.md", "需求正文")
+
+    response = client.get("/api/sessions/s-no-report/export")
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "该会话尚未生成评审报告"
+
+
+def test_export_does_not_leak_api_key(client, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-secret-value")
+    _create_done("s-export-key")
+
+    response = client.get("/api/sessions/s-export-key/export")
+
+    assert response.status_code == 200
+    assert "sk-test-secret-value" not in response.text
+
+
+def test_export_does_not_contain_votes_marker(client):
+    report = f'{_report()}\n\n{VOTES_MARKER}\n{{"votes": []}}'
+    _create_done("s-export-marker", report=report)
+
+    response = client.get("/api/sessions/s-export-marker/export")
+
+    assert response.status_code == 200
+    assert "VOTES_JSON" not in response.text
+    assert '"votes"' not in response.text

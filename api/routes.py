@@ -22,6 +22,7 @@ from database import (
     mark_session_failed,
     save_review_result,
 )
+from reporting import build_export_markdown
 
 router = APIRouter(prefix="/api", tags=["review"])
 logger = logging.getLogger(__name__)
@@ -202,55 +203,24 @@ def get_session_detail(session_id: str):
 
 
 @router.get(
-    "/review/export/{session_id}",
+    "/sessions/{session_id}/export",
     response_class=PlainTextResponse,
 )
 def export_report(session_id: str):
+    """导出统一报告；章节组装全部交给 reporting.build_export_markdown。"""
     session = get_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="会话不存在")
     if not session.get("final_report"):
         raise HTTPException(status_code=400, detail="该会话尚未生成评审报告")
 
-    lines = [
-        f"# 需求评审报告：{session['title']}",
-        "",
-        "## 会议信息",
-        "",
-        f"- 会话 ID：{session['id']}",
-        f"- 源文件：{session['file_name']}",
-        f"- 创建时间：{session['created_at']}",
-        f"- 辩论轮数：{session['rounds']}",
-        "",
-        "## 最终结论",
-        "",
-        session.get("verdict") or "（未生成）",
-        "",
-        "## 投票汇总",
-        "",
-    ]
-
-    votes = get_votes(session_id)
-    if votes:
-        lines.append("| 角色 | 投票 | 理由 |")
-        lines.append("| --- | --- | --- |")
-        for vote in votes:
-            reason = str(vote["reason"]).replace("|", "\\|").replace("\n", " ").strip()
-            lines.append(f"| {vote['agent_name']} | {vote['vote']} | {reason} |")
-    else:
-        lines.append("（暂无投票记录）")
-
-    lines.extend(["", "## 各轮发言", ""])
-    for item in get_messages(session_id):
-        lines.append(f"### 第 {item['round']} 轮 · {item['agent_name']}")
-        lines.append("")
-        lines.append(item["content"])
-        lines.append("")
-
-    lines.extend(["## 最终报告", "", session["final_report"], ""])
-
+    content = build_export_markdown(
+        session,
+        get_messages(session_id),
+        get_votes(session_id),
+    )
     response = PlainTextResponse(
-        content="\n".join(lines), media_type="text/markdown; charset=utf-8"
+        content=content, media_type="text/markdown; charset=utf-8"
     )
     response.headers["Content-Disposition"] = (
         f'attachment; filename="review_{session_id}.md"'
