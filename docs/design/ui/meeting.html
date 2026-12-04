@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>评审会议 · 评审议事厅</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="meeting">
+  <a class="skip-link" href="#meeting-content">跳到会议内容</a>
+
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="index.html" aria-label="评审议事厅首页">
+        <span class="brand-seal" aria-hidden="true">评</span>
+        <span class="brand-text">
+          <strong>评审议事厅</strong>
+          <small>多智能体需求评审</small>
+        </span>
+      </a>
+      <nav class="topnav" aria-label="主导航">
+        <a href="index.html">工作台</a>
+        <a class="active" href="index.html#ledger">评审记录</a>
+        <a href="index.html#flow">评审流程</a>
+      </nav>
+      <div class="topbar-actions">
+        <a class="btn btn-primary btn-sm" href="index.html#upload">创建评审</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell meeting">
+    <div class="meeting-top">
+      <a class="back-link" href="index.html#ledger">← 返回评审记录</a>
+      <div class="meeting-title-row">
+        <div>
+          <p class="kicker" id="meeting-kicker">评审会议</p>
+          <h1 class="page-title" id="meeting-title">正在加载会议…</h1>
+          <div class="meeting-meta" id="meeting-meta"></div>
+        </div>
+        <div class="meeting-actions" id="meeting-actions"></div>
+      </div>
+    </div>
+
+    <div class="meeting-layout" id="meeting-content"></div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <span>评审议事厅 · 多智能体需求评审系统 UI 原型</span>
+      <span>发言、投票与报告均为本地模拟数据</span>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="assets/data.js"></script>
+  <script src="assets/app.js" defer></script>
+</body>
+</html>

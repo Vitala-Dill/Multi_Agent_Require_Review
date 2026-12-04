@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>评审报告 · 评审议事厅</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body data-page="report">
+  <a class="skip-link" href="#report-sheet">跳到报告正文</a>
+
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="index.html" aria-label="评审议事厅首页">
+        <span class="brand-seal" aria-hidden="true">评</span>
+        <span class="brand-text">
+          <strong>评审议事厅</strong>
+          <small>多智能体需求评审</small>
+        </span>
+      </a>
+      <nav class="topnav" aria-label="主导航">
+        <a href="index.html">工作台</a>
+        <a class="active" href="index.html#ledger">评审记录</a>
+        <a href="index.html#flow">评审流程</a>
+      </nav>
+      <div class="topbar-actions">
+        <a class="btn btn-primary btn-sm" href="index.html#upload">创建评审</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell report-page">
+    <div class="report-toolbar">
+      <a class="back-link" id="report-back" href="meeting.html">← 返回会议页</a>
+      <div class="report-toolbar-actions">
+        <button id="report-print" class="btn btn-ghost" type="button">打印报告</button>
+        <button id="report-export" class="btn btn-primary" type="button">导出 Markdown</button>
+      </div>
+    </div>
+
+    <div id="report-content" class="report-layout">
+      <aside class="report-toc" aria-label="报告目录">
+        <h2>报告目录</h2>
+        <ol id="report-toc-list"></ol>
+      </aside>
+      <article class="report-sheet" id="report-sheet" aria-label="评审报告正文"></article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <span>评审议事厅 · 多智能体需求评审系统 UI 原型</span>
+      <span>报告内容为本地模拟数据，导出为 Markdown</span>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="assets/data.js"></script>
+  <script src="assets/app.js" defer></script>
+</body>
+</html>
