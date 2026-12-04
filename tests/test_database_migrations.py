@@ -167,3 +167,55 @@ def test_init_db_idempotent_with_review_vote(db):
         }
 
     assert "review_vote" in tables
+
+
+def test_get_conn_enables_foreign_keys(db):
+    with database.get_conn() as conn:
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+
+
+def test_legacy_database_full_drill(isolated_db_path):
+    """旧库迁移后可完成读取文档、抢占、保存完整评审结果的闭环。"""
+    _create_legacy_review_session(isolated_db_path)
+    database.init_db()
+    database.init_db()
+
+    session = database.get_session("legacy-1")
+    assert session is not None
+    assert session["title"] == "旧会话"
+    document = database.get_document("legacy-1")
+    assert document is not None
+    assert document["content"] == "旧正文"
+
+    assert database.claim_session("legacy-1", 2)
+    votes = [
+        {"agent": "product", "agent_name": "产品经理", "vote": "通过", "reason": "完整"},
+        {"agent": "architect", "agent_name": "系统架构师", "vote": "通过", "reason": "可行"},
+        {"agent": "tester", "agent_name": "测试工程师", "vote": "通过", "reason": "可测"},
+        {"agent": "ux", "agent_name": "用户体验设计师", "vote": "通过", "reason": "清晰"},
+    ]
+    database.save_review_result(
+        "legacy-1",
+        {
+            "messages": [
+                {
+                    "round": 1,
+                    "agent": "product",
+                    "agent_name": "产品经理",
+                    "content": "旧库评审发言",
+                }
+            ],
+            "votes": votes,
+            "report": "# 旧库评审报告",
+            "verdict": "通过",
+        },
+    )
+
+    updated = database.get_session("legacy-1")
+    assert updated is not None
+    assert updated["status"] == "done"
+    assert updated["verdict"] == "通过"
+    assert updated["final_report"] == "# 旧库评审报告"
+    assert [item["agent"] for item in database.get_votes("legacy-1")] == list(
+        database.REVIEW_ROLES
+    )
