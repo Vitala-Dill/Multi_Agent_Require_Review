@@ -1,4 +1,4 @@
-/* 评审议事厅 · UI 原型交互
+/* 需求评审会 · UI 原型交互
    全部数据来自 assets/data.js；页面间通过 index.html / meeting.html / report.html 跳转 */
 
 (function () {
@@ -355,7 +355,7 @@
       titleCell.append(link);
       tr.append(titleCell);
 
-      const fileCell = el("td", "ledger-file", session.file_name);
+      const fileCell = el("td", "ledger-cell-file", session.file_name);
       tr.append(fileCell);
 
       const statusCell = el("td");
@@ -525,7 +525,7 @@
       return;
     }
 
-    document.title = `${session.title} · 评审议事厅`;
+    document.title = `${session.title} · 需求评审会`;
     const params = new URLSearchParams(window.location.search);
     if (params.get("from") === "demo") {
       setTimeout(() => showToast("原型演示：已打开示例评审结果。"), 400);

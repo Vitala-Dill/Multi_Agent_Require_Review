@@ -1,4 +1,4 @@
-/* 评审议事厅 · UI 原型样式
+/* 需求评审会 · UI 原型样式
    主题：纸白底、墨色字、朱橘主色，印章式结论 */
 
 :root {
@@ -1007,6 +1007,12 @@ h4 {
   margin-top: 2px;
   color: var(--muted);
   font-size: 11px;
+}
+
+.ledger-cell-file {
+  color: var(--muted);
+  font-size: 12px;
+  word-break: break-all;
 }
 
 .ledger-time {
