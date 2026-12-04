@@ -33,6 +33,16 @@ def _output(votes: list[dict] | None = None) -> str:
     return f"{_report()}\n\n{VOTES_MARKER}\n{raw}"
 
 
+def _output_without_section(section: str) -> str:
+    report = "\n\n".join(
+        f"## {item}\n\n这里是{item}的正文。"
+        for item in REPORT_SECTIONS
+        if item != section
+    )
+    raw = json.dumps({"votes": _votes()}, ensure_ascii=False)
+    return f"{report}\n\n{VOTES_MARKER}\n{raw}"
+
+
 def _messages() -> list[dict]:
     return [
         {
@@ -120,6 +130,55 @@ def test_generate_report_network_error_not_retried(fake_agent):
         agent_service.generate_report("需求文档正文", _messages())
 
     assert len(fake_agent.calls) == 1
+
+
+def test_generate_report_retries_after_invalid_json(fake_agent):
+    invalid = f"{_report()}\n\n{VOTES_MARKER}\n{{这不是合法 JSON"
+    fake_agent.queue("report", "moderator", invalid)
+    fake_agent.queue("report_retry", "moderator", _output())
+
+    result = agent_service.generate_report("需求文档正文", _messages())
+
+    assert len(fake_agent.calls) == 2
+    assert [call[1] for call in fake_agent.calls] == ["report", "report_retry"]
+    assert result["verdict"] == "有条件通过"
+
+
+def test_generate_report_retries_after_missing_section(fake_agent):
+    fake_agent.queue(
+        "report", "moderator", _output_without_section("优化建议清单")
+    )
+    fake_agent.queue("report_retry", "moderator", _output())
+
+    result = agent_service.generate_report("需求文档正文", _messages())
+
+    assert len(fake_agent.calls) == 2
+    assert [call[1] for call in fake_agent.calls] == ["report", "report_retry"]
+    assert result["verdict"] == "有条件通过"
+
+
+def test_generate_report_connection_error_not_retried(fake_agent):
+    fake_agent.queue("report", "moderator", requests.ConnectionError("连接失败"))
+
+    with pytest.raises(requests.ConnectionError, match="连接失败"):
+        agent_service.generate_report("需求文档正文", _messages())
+
+    assert len(fake_agent.calls) == 1
+    assert fake_agent.calls[0][1] == "report"
+
+
+def test_generate_report_api_key_error_not_retried(fake_agent):
+    fake_agent.queue(
+        "report",
+        "moderator",
+        RuntimeError("未配置 ANTHROPIC_API_KEY，请在 .env 中填写后重试"),
+    )
+
+    with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
+        agent_service.generate_report("需求文档正文", _messages())
+
+    assert len(fake_agent.calls) == 1
+    assert fake_agent.calls[0][1] == "report"
 
 
 def test_report_prompt_contains_all_messages(fake_agent):
@@ -231,6 +290,19 @@ def test_run_review_report_retry_adds_call(fake_agent):
     assert result["verdict"] == "有条件通过"
 
 
+def test_run_review_report_network_error_not_retried(fake_agent):
+    _prepare_rounds(fake_agent)
+    fake_agent.queue("report", "moderator", requests.Timeout("请求超时"))
+
+    with pytest.raises(requests.Timeout, match="请求超时"):
+        agent_service.run_review("需求文档正文", rounds=2)
+
+    assert len(fake_agent.calls) == 9
+    stages = [call[1] for call in fake_agent.calls]
+    assert stages.count("report") == 1
+    assert "report_retry" not in stages
+
+
 @pytest.mark.parametrize("rounds", [0, 3])
 def test_run_review_invalid_rounds_raises(fake_agent, rounds):
     with pytest.raises(ValueError):
@@ -266,7 +338,10 @@ def test_run_review_verdict_matches_votes(fake_agent):
 def test_run_review_does_not_access_database(fake_agent, monkeypatch):
     import database
 
+    db_calls = []
+
     def forbidden(*_args, **_kwargs):
+        db_calls.append(True)
         raise AssertionError("run_review 不得访问数据库")
 
     for name in (
@@ -287,7 +362,48 @@ def test_run_review_does_not_access_database(fake_agent, monkeypatch):
 
     result = agent_service.run_review("需求文档正文", rounds=2)
 
+    assert db_calls == []
     assert len(result["messages"]) == 8
     assert len(result["votes"]) == 4
+
+
+def test_run_review_session_persists_results(fake_agent, monkeypatch):
+    _prepare_flow(fake_agent)
+    saved_messages = []
+    saved_votes = []
+    finished = []
+
+    monkeypatch.setattr(
+        agent_service,
+        "get_document",
+        lambda _session_id: {"content": "需求文档正文"},
+    )
+    monkeypatch.setattr(
+        agent_service,
+        "save_message",
+        lambda *args: saved_messages.append(args),
+    )
+    monkeypatch.setattr(
+        agent_service,
+        "save_votes",
+        lambda session_id, votes: saved_votes.append((session_id, votes)),
+    )
+    monkeypatch.setattr(
+        agent_service,
+        "finish_session",
+        lambda session_id, report, verdict: finished.append(
+            (session_id, report, verdict)
+        ),
+    )
+
+    result = agent_service.run_review_session("session-1", rounds=2)
+
+    assert len(saved_messages) == 8
+    assert [args[1] for args in saved_messages] == [1] * 4 + [2] * 4
+    assert len(saved_votes) == 1
+    assert saved_votes[0][0] == "session-1"
+    assert len(finished) == 1
+    assert finished[0][2] == result["verdict"]
+    assert "## 评审最终结论" in finished[0][1]
 
 
