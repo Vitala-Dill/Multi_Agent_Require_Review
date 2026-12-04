@@ -1,8 +1,8 @@
-# 多智能体需求评审系统 产品需求文档（PRD V1.5）
+# 多智能体需求评审系统 产品需求文档（PRD V1.6）
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | V1.5（第七版需求文档） |
+| 文档版本 | V1.6（第八版需求文档） |
 | 文档状态 | 已审核 |
 | 编写日期 | 2026-12-04 |
 | 产品名称 | 多智能体需求评审系统 |
@@ -20,6 +20,7 @@
 | V1.3 | 2026-12-04 | 第五版：评审接口改为同步执行，启动成功返回 200 与完整结果，失败清理后返回 502；列表、详情与导出路径改为 `/api/sessions*`；补充文档正文字符上限与统一错误码 |
 | V1.4 | 2026-12-04 | 第六版：接入 DeepSeek Anthropic 兼容端点与 `deepseek-flash`；默认关闭 thinking；增加单次评审调用上限、有限重试与逐调用 token/耗时日志；补充真实模型端到端验收 |
 | V1.5 | 2026-12-04 | 第七版：增加单次评审总时长上限 `REVIEW_TIMEOUT`；前端增加请求超时提示、评审计时与运行中自动刷新；补充重启持久化、XSS、响应式与并发 409 验收 |
+| V1.6 | 2026-12-04 | 第八版：后端代码统一迁入 `src/` 包；补充模块文档目录 `docs/backend/<模块>/README.md`；后端测试迁入 `tests/backend/`、前端测试迁入 `tests/frontend/`，并新增单元测试报告 |
 
 > 说明：初稿《项目设计文档》仅保留作历史版本，后续需求、设计与验收以本文档为准。
 
@@ -70,10 +71,10 @@
 浏览器 / P1 会议可视化页面
         │  HTTP（JSON / Markdown）
         ▼
-FastAPI（main.py / api/routes.py）
+FastAPI（src/main.py / src/api/routes.py）
         │
         ▼
-Agent 调度层（agent/agent_service.py）
+Agent 调度层（src/agent/agent_service.py）
         │
         ├── 产品经理 Agent ──┐
         ├── 系统架构师 Agent ─┤
@@ -82,12 +83,12 @@ Agent 调度层（agent/agent_service.py）
         └── 评审主席 Agent ──┘
         │
         ▼
-SQLite（database.py）
+SQLite（src/database.py）
   review_session / agent_message / review_vote
 ```
 
 - P0 为单进程 Uvicorn，评审在启动请求中同步执行；前端在请求期间展示加载状态并禁用重复操作，请求完成后直接展示结果；
-- 所有 Prompt 集中在 `agent/prompts.py`，调度顺序由 `agent/agent_service.py` 控制；
+- 所有 Prompt 集中在 `src/agent/prompts.py`，调度顺序由 `src/agent/agent_service.py` 控制；
 - 主席负责汇总问题、模拟四位专家投票并撰写报告；程序负责校验投票 JSON、计算结论、追加“评审最终结论”并持久化，模型不得伪造票数或结论。
 
 ---
@@ -175,7 +176,7 @@ SQLite（database.py）
 | 用户体验设计师 | `ux` | 交互与可用性评审 | 用户路径、信息架构、交互反馈、文案、可访问性、异常态体验 | 主席据其发言模拟投票 |
 | 评审主席 | `moderator` | 汇总问题、模拟投票、输出报告 | 共识、分歧、问题分级、投票一致性、结论规则 | 模拟四位专家并汇总 |
 
-角色定义集中维护在 `agent/prompts.py` 的 `AGENTS` 字典中；`agent/agent_service.py` 的评审角色列表需包含以上四位评审，主席单独配置。主席不参与前两轮的陈述与辩论，只在最后阶段调用一次。
+角色定义集中维护在 `src/agent/prompts.py` 的 `AGENTS` 字典中；`src/agent/agent_service.py` 的评审角色列表需包含以上四位评审，主席单独配置。主席不参与前两轮的陈述与辩论，只在最后阶段调用一次。
 
 ### 4.2 评审会流程
 
@@ -281,7 +282,7 @@ SQLite（database.py）
 
 ### 4.5 Prompt 设计约束
 
-- 所有 System Prompt 与轮次模板集中在 `agent/prompts.py`，不得散落在业务代码中；
+- 所有 System Prompt 与轮次模板集中在 `src/agent/prompts.py`，不得散落在业务代码中；
 - 每个 Prompt 需要包含：角色设定、任务说明、输出格式、禁止事项（不得编造原文、不得输出空泛套话、不得输出问候）；
 - 轮次模板使用 `str.format` 渲染，正文中不能出现其他花括号；投票 JSON 的示例与字段说明只放在**不参与格式化的 System Prompt** 中，避免与 `str.format` 冲突；
 - 主席 System Prompt 必须固定投票 JSON 结构：`{"votes": [{"agent": "product", "vote": "通过", "reason": "具体理由"}]}`；恰好 4 张票，`agent` 依次为 `product` / `architect` / `tester` / `ux`，`vote` 仅三种枚举，`reason` 具体且非空；
@@ -587,7 +588,7 @@ SQLite（database.py）
 - 会话不存在返回 404；
 - 尚未生成最终报告返回 400；
 - 成功返回 `text/markdown; charset=utf-8`，文件名 `review_{session_id}.md`；
-- 正文由 `reporting.build_export_markdown` 统一组装，路由不重复拼装章节。
+- 正文由 `src.reporting.build_export_markdown` 统一组装，路由不重复拼装章节。
 
 导出内容顺序：
 
@@ -653,7 +654,7 @@ SQLite（database.py）
 
 ## 10. 测试与验收
 
-> 测试位于 `tests/`，使用 `pytest`；仓库没有 lint 或格式化配置。本节描述测试范围与验收场景。
+> 测试位于 `tests/backend/`（后端）与 `tests/frontend/`（前端静态资源），使用 `pytest`；仓库没有 lint 或格式化配置。最近一次后端测试报告位于 `tests/backend/单元测试报告.md`。本节描述测试范围与验收场景。
 
 ### 10.1 单元测试
 
@@ -752,6 +753,8 @@ pip install -r requirements.txt
 uvicorn main:app --reload
 # 或
 python main.py
+# 也可直接指向 src 包入口
+uvicorn src.main:app --reload
 ```
 
 - 访问 `http://127.0.0.1:8000` 使用页面；
@@ -821,3 +824,56 @@ python main.py
 | 8. 进度计划 | 补全里程碑与时间安排（见 §13） |
 
 初稿《项目设计文档》将保留为历史版本，并在文件开头注明“内容已整合进 `PROJECT_PRD_V1.md`，以新文档为准”。
+
+---
+
+## 16. 后端代码结构与模块划分
+
+> 本节由 V1.6 新增，用于把后端实现位置、模块职责与文档入口固定下来。需求与验收仍以本文档前 15 节为准。
+
+### 16.1 目录结构
+
+```text
+src/                               后端实现（统一入口）
+├── __init__.py
+├── main.py                        FastAPI 应用、静态资源托管、参数错误处理
+├── database.py                    SQLite 数据访问
+├── reporting.py                   Markdown 报告与导出
+├── agent/
+│   ├── __init__.py
+│   ├── agent_service.py           模型调用、评审编排、计票与结论
+│   └── prompts.py                 五位角色 Prompt 与轮次模板
+└── api/
+    ├── __init__.py
+    └── routes.py                  /api/* 路由
+
+main.py                            兼容入口：from src.main import app
+static/                            原生前端静态资源
+docs/backend/<模块>/README.md       各模块说明文档
+tests/
+├── conftest.py                    共享 fixture：临时库、模型替身、网络守卫、TestClient
+├── fakes.py                       FakeAgent 模型替身
+├── backend/                       后端测试与单元测试报告
+└── frontend/                      前端静态资源测试
+```
+
+### 16.2 模块职责
+
+| 模块 | 代码位置 | 模块文档 | 主要职责 |
+| --- | --- | --- | --- |
+| 数据层 | `src/database.py` | `docs/backend/数据层/README.md` | 建表、旧库迁移、原子状态抢占、结果事务化写入与查询 |
+| 智能体调度 | `src/agent/agent_service.py` | `docs/backend/智能体调度/README.md` | 模型调用、两轮评审、主席报告、重试与调用预算 |
+| 提示词模板 | `src/agent/prompts.py` | `docs/backend/提示词模板/README.md` | 五位角色 System Prompt 与三类模板、注入防护 |
+| 计票规则 | `src/agent/agent_service.py` | `docs/backend/计票规则/README.md` | 4 张票校验、结论计算、程序追加最终结论 |
+| 报告与导出 | `src/reporting.py` | `docs/backend/报告与导出/README.md` | 投票汇总表、结论摘要、Markdown 导出组装 |
+| 接口层 | `src/api/routes.py`、`src/main.py` | `docs/backend/接口层/README.md` | 上传、评审启动、列表/详情、导出、错误码与静态托管 |
+| 配置与运行 | `src/main.py`、`.env.example` | `docs/backend/配置与运行/README.md` | 环境变量、启动方式、日志与安全边界 |
+| 测试基础设施 | `tests/` | `docs/backend/测试基础设施/README.md` | 临时数据库、模型替身、网络隔离与测试报告 |
+
+### 16.3 代码与文档约定
+
+1. 新增后端代码一律放入 `src/`；根目录 `main.py` 只做兼容转发，不承载业务逻辑。
+2. 每个后端模块的说明文档放在 `docs/backend/<模块>/README.md`，模块索引为 `docs/backend/README.md`。
+3. 后端测试放在 `tests/backend/`，前端静态测试放在 `tests/frontend/`；共享 fixture 与模型替身保留在 `tests/` 根目录。
+4. 每次后端测试完成后更新 `tests/backend/单元测试报告.md`，记录执行时间、用例统计、分层结果与已知限制。
+5. 模块文档与 PRD 不一致时，以 PRD 的需求规则为准，并同步修正文档或代码。
