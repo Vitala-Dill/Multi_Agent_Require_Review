@@ -27,7 +27,7 @@ RUN_REAL_E2E=1 python -m pytest tests/test_e2e_deepseek.py -q
 # http://127.0.0.1:8000/docs
 ```
 
-- 测试位于 `tests/`，使用 `pytest`（已列入 `requirements-dev.txt`），运行 `python -m pytest`；没有 lint 或格式化配置。默认链路只使用真实模型；`tests/fakes.py` 的 `FakeAgent` 仅作为测试替身，仓库内没有假模型 HTTP 服务。
+- 测试位于 `tests/`，使用 `pytest`（已列入 `requirements-dev.txt`），运行 `python -m pytest`；没有 lint 或格式化配置。默认链路只使用真实模型；`tests/fakes.py` 的 `FakeAgent` 与临时假模型 HTTP 桩仅用于测试/验收，不进入默认链路，仓库内不包含假模型服务。
 - 真实 DeepSeek 端到端用例由 `RUN_REAL_E2E=1` 显式开启，默认回归中跳过。
 - 数据库文件由 `DB_PATH` 决定（默认 `review.db`），路径相对于**启动时的工作目录**，需在项目根目录启动。
 - git 状态与远端以 `git status` / `git remote -v` 为准。
@@ -82,7 +82,7 @@ RUN_REAL_E2E=1 python -m pytest tests/test_e2e_deepseek.py -q
 
 `ANTHROPIC_API_KEY`（必填）、`CLAUDE_MODEL`（默认 `claude-opus-5-5`，当前部署 `deepseek-flash`）、`ANTHROPIC_BASE_URL`（默认 `https://api.anthropic.com`，当前部署 `https://api.deepseek.com/anthropic`）、`CLAUDE_MAX_TOKENS`（默认 4096，当前部署 8192）、`CLAUDE_TIMEOUT`（默认 180）、`REVIEW_TIMEOUT`（默认 900）、`MODEL_THINKING`（默认 `disabled`）、`MAX_MODEL_CALLS`（默认 10）、`LOG_LEVEL`（默认 `INFO`）、`DB_PATH`（默认 `review.db`）、`MAX_DOC_CHARS`（默认 30000）。缺少 API Key 时启动接口在首次模型调用时收到 `RuntimeError`，清理半成品、将会话标记为 `failed` 并返回 502。
 
-需求基线位于 `docs/PROJECT_PRD_V1.md`（V1.5）；`docs/项目设计文档.md` 为 V0 初稿，内容已整合并保留作历史版本。
+需求基线位于 `docs/PROJECT_PRD_V1.md`（V1.5）；`docs/项目设计文档.md` 为 V0 初稿，内容已整合并保留作历史版本。验收与交付记录位于 `docs/验收与交付_V1.5.md`。
 
 ## 工作流约定（个人习惯）
 
