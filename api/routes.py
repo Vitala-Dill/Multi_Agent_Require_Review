@@ -32,7 +32,18 @@ router = APIRouter(prefix="/api", tags=["review"])
 logger = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
+DEFAULT_MAX_DOC_CHARS = 30000
 ALLOWED_SUFFIXES = {".md", ".markdown", ".txt"}
+
+
+def max_doc_chars() -> int:
+    """每次读取文档正文字符上限，非法配置或非正数回退默认值。"""
+    raw = os.getenv("MAX_DOC_CHARS")
+    try:
+        value = int(raw) if raw is not None else DEFAULT_MAX_DOC_CHARS
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_DOC_CHARS
+    return value if value > 0 else DEFAULT_MAX_DOC_CHARS
 
 
 class ReviewRequest(BaseModel):
@@ -56,6 +67,7 @@ def _run_review_job(session_id: str, rounds: int) -> None:
 
 @router.post("/upload")
 async def upload_requirement(file: UploadFile = File(...)):
+    # 先只保留文件名本身，避免客户端携带的路径穿越到其他目录。
     filename = os.path.basename(file.filename or "")
     suffix = os.path.splitext(filename)[1].lower()
     if suffix not in ALLOWED_SUFFIXES:
@@ -72,6 +84,14 @@ async def upload_requirement(file: UploadFile = File(...)):
 
     if not content.strip():
         raise HTTPException(status_code=400, detail="文件内容为空")
+
+    # 上限按解码后的字符数计算，不能使用字节数，否则中文文档会被提前拒绝。
+    limit = max_doc_chars()
+    if len(content) > limit:
+        raise HTTPException(
+            status_code=400,
+            detail=f"文档正文超过 {limit} 字符上限，请拆分后重试",
+        )
 
     session_id = uuid.uuid4().hex
     title = os.path.splitext(filename)[0]
