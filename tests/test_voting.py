@@ -2,9 +2,13 @@
 
 import copy
 import itertools
+import json
+import os
 
 import pytest
+import requests
 
+import database
 from agent import agent_service
 
 ROLE_ORDER = ["product", "architect", "tester", "ux"]
@@ -297,3 +301,46 @@ def test_validate_then_compute_roundtrip(values):
 
     assert [item["agent"] for item in normalized] == ROLE_ORDER
     assert agent_service.compute_verdict(normalized) == _expected_verdict(values)
+
+
+def test_voting_functions_are_io_free(monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("纯函数不得访问数据库、模型或环境变量")
+
+    monkeypatch.setattr(database, "get_conn", forbidden)
+    monkeypatch.setattr(requests, "post", forbidden)
+    monkeypatch.setattr(agent_service, "call_claude", forbidden, raising=False)
+    monkeypatch.setattr(agent_service, "call_agent", forbidden, raising=False)
+    monkeypatch.setattr(agent_service.os, "getenv", forbidden)
+
+    votes = agent_service.validate_votes(_payload())
+    verdict = agent_service.compute_verdict(votes)
+
+    assert verdict == "有条件通过"
+    assert not os.path.exists(os.environ["DB_PATH"])
+
+
+def test_parse_moderator_output_delegates_to_validate_votes(monkeypatch):
+    votes = _payload()["votes"]
+    votes[0]["vote"] = " 通过 "
+    votes.reverse()
+    text = (
+        "## 评审概述\n\n内容\n\n<!--VOTES_JSON-->\n"
+        + json.dumps({"votes": votes}, ensure_ascii=False)
+    )
+
+    calls = []
+    original = agent_service.validate_votes
+
+    def spy(payload):
+        calls.append(payload)
+        return original(payload)
+
+    monkeypatch.setattr(agent_service, "validate_votes", spy)
+
+    report, normalized = agent_service.parse_moderator_output(text)
+
+    assert len(calls) == 1
+    assert "VOTES_JSON" not in report
+    assert [item["agent"] for item in normalized] == ROLE_ORDER
+    assert normalized[0]["vote"] == "通过"
