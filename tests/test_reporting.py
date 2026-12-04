@@ -74,3 +74,35 @@ def test_format_vote_table_escapes_reason_cell():
 
 def test_format_vote_table_without_votes_returns_notice():
     assert reporting.format_vote_table([]) == "无投票记录"
+
+
+def test_conclusion_summary_keeps_verdict_verbatim():
+    votes = _votes()
+    for item in votes:
+        item["vote"] = "通过"
+
+    summary = reporting.format_conclusion_summary(votes, "不通过")
+
+    assert "**最终结论：不通过**" in summary
+
+
+def test_conclusion_summary_counts_three_vote_types():
+    votes = _votes()
+    votes[0]["vote"] = "通过"
+    votes[1]["vote"] = "有条件通过"
+    votes[2]["vote"] = "有条件通过"
+    votes[3]["vote"] = "不通过"
+
+    summary = reporting.format_conclusion_summary(votes, "有条件通过")
+
+    assert "通过 1 票 / 有条件通过 2 票 / 不通过 1 票" in summary
+
+
+def test_conclusion_summary_states_program_calculation():
+    summary = reporting.format_conclusion_summary(_votes(), "有条件通过")
+
+    assert "结论由程序根据 4 张票按固定规则计算，模型不得改写" in summary
+
+
+def test_conclusion_summary_without_votes_returns_notice():
+    assert reporting.format_conclusion_summary([], "通过") == "无投票记录"
