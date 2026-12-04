@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 
 import pytest
 
@@ -96,9 +97,10 @@ def test_call_claude_http_error_uses_model_wording(monkeypatch, caplog):
     )
     caplog.set_level(logging.INFO, logger="agent.agent_service")
 
-    with pytest.raises(RuntimeError, match="模型 API 调用失败"):
+    with pytest.raises(RuntimeError, match="模型 API 调用失败") as excinfo:
         agent_service.call_claude("系统", "用户")
 
+    assert "boom" not in str(excinfo.value)
     joined = "\n".join(record.getMessage() for record in caplog.records)
     assert "sk-secret-value" not in joined
 
@@ -128,6 +130,36 @@ def test_max_model_calls_environment_fallbacks(monkeypatch):
     for invalid in ("", "abc", "0", "-2"):
         monkeypatch.setenv("MAX_MODEL_CALLS", invalid)
         assert agent_service.max_model_calls() == agent_service.DEFAULT_MAX_MODEL_CALLS
+
+
+def test_review_timeout_environment_fallbacks(monkeypatch):
+    monkeypatch.setenv("REVIEW_TIMEOUT", "120")
+    assert agent_service.review_timeout() == 120
+
+    for invalid in ("", "abc", "0", "-1"):
+        monkeypatch.setenv("REVIEW_TIMEOUT", invalid)
+        assert agent_service.review_timeout() == agent_service.DEFAULT_REVIEW_TIMEOUT
+
+
+def test_call_budget_enforces_total_review_timeout(monkeypatch, caplog):
+    _capture_calls(monkeypatch)
+    caplog.set_level(logging.WARNING, logger="agent.agent_service")
+
+    with agent_service.call_budget(limit=10, timeout=0.01):
+        time.sleep(0.02)
+        with pytest.raises(agent_service.ReviewTimeout, match="总时长上限"):
+            agent_service.call_claude("系统", "用户")
+
+    assert "review_timeout" in caplog.text
+
+
+def test_call_budget_passes_remaining_time_to_request(monkeypatch):
+    captured = _capture_calls(monkeypatch)
+
+    with agent_service.call_budget(limit=1, timeout=30):
+        agent_service.call_claude("系统", "用户")
+
+    assert 0 < captured["timeout"] <= 30
 
 
 def test_report_retry_limit_is_one():

@@ -40,8 +40,20 @@ def test_static_assets_return_200_with_expected_mime(client):
 
 def test_app_js_avoids_dangerous_rendering():
     source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    assert "innerHTML" not in source
-    assert "eval(" not in source
+    for forbidden in (
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "new Function",
+    ):
+        assert forbidden not in source
+
+
+def test_index_has_no_inline_event_handlers(client):
+    text = client.get("/").text
+    assert re.search(r"\son[a-z]+\s*=", text, re.IGNORECASE) is None
 
 
 def test_round_tabs_use_chinese_ordinals():

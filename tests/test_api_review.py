@@ -203,6 +203,44 @@ def test_start_network_error_maps_502(client, fake_agent, monkeypatch):
     assert "report_retry" not in stages
 
 
+def test_start_review_timeout_maps_502_and_cleans(client, fake_agent):
+    _create_session("s-review-timeout")
+    fake_agent.queue(
+        "round1",
+        "product",
+        agent_service.ReviewTimeout("本次评审超过总时长上限 1 秒，已终止"),
+    )
+
+    response = client.post("/api/review/s-review-timeout", json={"rounds": 1})
+
+    assert response.status_code == 502
+    assert "总时长上限" in response.json()["detail"]
+    session = database.get_session("s-review-timeout")
+    assert session["status"] == "failed"
+    assert session["final_report"] is None
+    assert session["verdict"] is None
+    assert database.get_messages("s-review-timeout") == []
+    assert database.get_votes("s-review-timeout") == []
+
+
+def test_start_runtime_error_redacts_api_key(client, fake_agent, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-redact-me")
+    _create_session("s-redact")
+    fake_agent.queue(
+        "round1", "product", RuntimeError("鉴权失败 sk-redact-me")
+    )
+
+    response = client.post("/api/review/s-redact", json={"rounds": 1})
+
+    assert response.status_code == 502
+    detail = response.json()["detail"]
+    assert "sk-redact-me" not in detail
+    assert "***" in detail
+    assert database.get_session("s-redact")["status"] == "failed"
+    assert database.get_messages("s-redact") == []
+    assert database.get_votes("s-redact") == []
+
+
 def test_start_missing_api_key_maps_502(client, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     _create_session("s-nokey")
