@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-基于 Claude 的多智能体需求文档评审系统。**需求基线为 `docs/PROJECT_PRD_V1.md`（V1.2）**：目标形态是四个评审角色（产品经理、系统架构师、测试工程师、用户体验设计师）按固定顺序依次陈述、再进行一轮交叉辩论，由评审主席读取需求文档与全部发言，汇总问题、模拟四位专家投票，输出四段式 Markdown 报告与投票 JSON；程序解析 JSON、计算结论并把“评审最终结论”追加到报告。当前代码已实现四位评审、两轮流程、主席 JSON 投票、四段报告结构校验、投票校验重试、`verdict`、原子状态抢占与后台评审任务；前端与 `MAX_DOC_CHARS` 仍未实现。文档、Prompt、界面文案和代码注释均使用中文，新增内容应保持一致。
+基于 Claude 的多智能体需求文档评审系统。**需求基线为 `docs/PROJECT_PRD_V1.md`（V1.3）**：目标形态是四个评审角色（产品经理、系统架构师、测试工程师、用户体验设计师）按固定顺序依次陈述、再进行一轮交叉辩论，由评审主席读取需求文档与全部发言，汇总问题、模拟四位专家投票，输出四段式 Markdown 报告与投票 JSON；程序解析 JSON、计算结论并把“评审最终结论”追加到报告。当前代码已实现四位评审、两轮流程、主席 JSON 投票、四段报告结构校验、投票校验重试、`verdict`、原子状态抢占、同步评审、`MAX_DOC_CHARS` 与原生静态前端；前端提供会话列表、上传、会议详情、投票/结论/报告与 Markdown 导出。文档、Prompt、界面文案和代码注释均使用中文，新增内容应保持一致。
 
 ## 常用命令
 
@@ -40,14 +40,14 @@ python -m pytest
 关键设计点：
 
 - **API 调用不走 SDK**：`agent/agent_service.py` 用 `requests` 直接 POST `{ANTHROPIC_BASE_URL}/v1/messages`，因此 `.env` 中的 `ANTHROPIC_BASE_URL` 可指向代理。配置在 `main.py` 和 `agent_service.py` 中分别 `load_dotenv()`。
-- **评审在后台执行**：`POST /api/review/start/{session_id}` 只做校验与状态抢占，成功即返回 202 与 `{session_id, status: "running", rounds}`；真正的评审通过 `BackgroundTasks` 执行。`run_review_session` 是同步函数，Starlette 会把它放到线程池，不会阻塞事件循环。4 位评审按固定顺序依次发言，每位看到此前全部发言；`rounds=2` 时进行第 1 轮陈述 + 第 2 轮辩论，再调用主席 1 次，共 9 次；`rounds=1` 只跑第 1 轮，共 5 次。`rounds` 仅允许 1-2，传 3 会返回 400。主席输出的投票 JSON、票数、角色顺序、枚举或理由校验失败时，会用修正提示重试 1 次。超时由 `CLAUDE_TIMEOUT` 控制（单次调用）。后台任务失败时会清理消息与投票并把会话标记为 `failed`，前端通过轮询详情接口获取最终状态。
+- **评审同步执行**：`POST /api/review/{session_id}` 先校验会话与文档，再用 `claim_session()` 原子抢占；成功后同步调用 `run_review(document, rounds)`，模型调用期间不持有数据库连接；成功用 `save_review_result()` 一次性写入消息、4 张票、报告与结论并置 `done`，返回 200。4 位评审按固定顺序依次发言，每位看到此前全部发言；`rounds=2` 时进行第 1 轮陈述 + 第 2 轮辩论，再调用主席 1 次，共 9 次；`rounds=1` 只跑第 1 轮，共 5 次。`rounds` 仅允许 1-2 的严格整数，传 3、字符串或布尔值返回 400。主席输出的投票 JSON、票数、角色顺序、枚举或理由校验失败时，会用修正提示重试 1 次。超时由 `CLAUDE_TIMEOUT` 控制（单次调用）。模型/网络/输出校验/保存失败时，`clear_session_results()` + `mark_session_failed()` 清理并返回 502；清理异常只记服务端日志，不覆盖原始 502。
 - **模型调用与主席输出**：所有模型调用通过 `call_agent(agent_key, stage, user_prompt)`（`stage` 为 `round1`/`round2`/`report`/`report_retry`，仅用于测试替身定位）；它取 `AGENTS[agent_key]["system"]` 调用 `call_claude`，不捕获网络异常。主席输出必须包含且仅包含一次 `<!--VOTES_JSON-->`：标记前为报告，须按 `评审概述 → 主要风险清单 → 优化建议清单 → 投票汇总` 顺序包含四段；标记后为投票 JSON，必须是字典；4 张票的角色顺序固定为 `product → architect → tester → ux`，乱序、重复、未知角色、非法枚举或空/标签理由直接失败。切分、四段结构或投票校验失败时用修正提示重试 1 次（`report_retry`），第二次仍失败抛 `RuntimeError`；`requests` 网络异常与缺少 API Key 不进入重试。
-- **`run_review()` 不写数据库**，返回 `{messages, votes, report, verdict}`；它直接编排 `run_round1`/`run_round2`/`generate_report`，不访问数据库。`run_review_session()` 会边生成边写消息，最后写入投票、报告与结论。持久化由调度层与 routes 层配合完成。
-- **会话状态机**：`pending → running → done | failed`。仅 `pending`/`failed` 可启动复审；`running` 返回 409，`done` 也返回 409（需重新上传）。启动通过 `database.claim_session()` 的原子条件更新（`UPDATE ... WHERE status IN ('pending','failed')` 并检查 `rowcount`）抢占，成功时才清理上一次失败留下的消息与投票，避免并发重复启动。
+- **`run_review()` 不写数据库**，返回 `{messages, votes, report, verdict}`；它直接编排 `run_round1`/`run_round2`/`generate_report`，不访问数据库。`run_review_session()` 保留为边生成边写消息的辅助函数；接口层使用 `run_review()` + `save_review_result()` 一次性持久化。
+- **会话状态机**：`pending → running → done | failed`。仅 `pending`/`failed` 可启动复审；`running` 返回 409，`done` 也返回 409（需重新上传）。启动通过 `database.claim_session()` 的原子条件更新（`UPDATE ... WHERE status IN ('pending','failed')` 并检查 `rowcount`）抢占，成功时进入 `running` 并清理上一次失败留下的消息与投票；同步评审成功后置 `done`，失败清理后置 `failed`，避免并发重复启动。
 - **Prompt 模板约束**：`agent/prompts.py` 中的模板通过 `str.format` 填充，仅允许占位符 `{document}`、`{history}`、`{opinions}`、`{discussion}`。模板正文中**不能出现其他花括号**，否则会抛 KeyError/ValueError。主席输出四段报告与 4 张票的投票 JSON（以 `<!--VOTES_JSON-->` 标记），JSON 字段说明只放在不参与格式化的 System Prompt 中；程序解析 JSON、计算结论并把“评审最终结论”追加为第五段。若后续轮次模板需要 JSON 示例，必须改用 `string.Template`（`$document` 等占位符）或双花括号转义。
 - **角色定义单一来源**：所有 Agent 的 system prompt 和轮次模板都在 `agent/prompts.py` 的 `AGENTS` 字典中；`agent_service.py` 的 `REVIEWER_KEYS`/`MODERATOR_KEY` 决定执行顺序。新增评审角色需同时改这两处。当前已包含 `ux`（用户体验设计师）角色；主席负责汇总、模拟四位专家投票并输出报告。
-- **上传限制**（`api/routes.py`）：仅 `.md`/`.markdown`/`.txt`，UTF-8 编码，≤2MB，非空。PRD 额外要求正文 ≤30,000 字符（`MAX_DOC_CHARS`），超限拒绝；当前未实现。
-- **前端是占位页面**：`static/index.html` 只有接口说明，尚未实现实际 UI；`main.py` 将 `/static` 挂载并提供 `/` 返回该文件。PRD P1 要求实现会话列表、上传、会议页（5 个智能体、轮次发言、四行投票汇总、最终报告）与报告导出。
+- **上传限制**（`api/routes.py`）：仅 `.md`/`.markdown`/`.txt`，UTF-8 编码，≤2MB，非空，正文 ≤`max_doc_chars()`；`MAX_DOC_CHARS` 每次请求读取，默认 30000，空串/非整数/≤0 回退默认值，超限返回 400。
+- **前端是原生静态页面**：`static/index.html` + `static/styles.css` + `static/app.js`，无构建、无第三方依赖；`main.py` 挂载 `/static` 并在 `/` 返回页面。页面包含会话列表、拖拽/点击上传、会议页（5 个智能体、轮次发言、四行投票汇总、结论、最终报告）与 Markdown 导出。评审为同步请求：按钮 loading 并禁用，成功刷新详情，409/502 直接展示后端中文 `detail`；动态内容统一用 `textContent` 写入。
 
 ## 数据层（database.py）
 
@@ -57,27 +57,27 @@ python -m pytest
 - `agent_message`：每轮每条意见，`round` + `agent` + `agent_name`
 - `review_vote`：4 张模拟专家票，`agent` + `agent_name` + `vote` + `vote_comment`，`(session_id, agent)` 唯一
 
-`init_db()` 使用 `CREATE TABLE IF NOT EXISTS` 创建三张表；`get_conn()` 每次连接启用 `PRAGMA foreign_keys = ON`。PRD V1.2 不使用 `issues` 表，也不保存逐议题投票。
+`init_db()` 使用 `CREATE TABLE IF NOT EXISTS` 创建三张表；`get_conn()` 每次连接启用 `PRAGMA foreign_keys = ON`。PRD V1.3 不使用 `issues` 表，也不保存逐议题投票。
 
-表通过 `init_db()` 在 FastAPI lifespan 中创建；所有访问走 `get_conn()` 上下文管理器（自动 commit/close）。状态流转使用 `claim_session()`（单条条件 UPDATE 抢占并清空旧结果）与 `mark_session_failed()`（后台任务失败时置 `failed` 并清空报告与结论）。
+表通过 `init_db()` 在 FastAPI lifespan 中创建；所有访问走 `get_conn()` 上下文管理器（自动 commit/close）。状态流转使用 `claim_session()`（单条条件 UPDATE 抢占并清空旧结果）与 `mark_session_failed()`（评审失败时置 `failed` 并清空报告与结论）。
 
 ## 接口
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | POST | `/api/upload` | 上传文档，创建会话 |
-| POST | `/api/review/start/{session_id}` | 启动评审，立即返回 202；body 可传 `{"rounds": 1-2}` |
-| GET | `/api/review/sessions` | 会话列表（含 `verdict`） |
-| GET | `/api/review/session/{session_id}` | 会话详情 + 文档 + 历史意见 + 4 张票 + 最终报告（在 `session.final_report`） |
-| GET | `/api/review/export/{session_id}` | 导出 Markdown（会议信息、最终结论、投票汇总表、各轮发言、最终报告） |
+| POST | `/api/review/{session_id}` | 同步启动并完成评审；body 可传 `{"rounds": 1-2}`；成功 200，失败 502 |
+| GET | `/api/sessions` | 会话列表（含 `verdict`） |
+| GET | `/api/sessions/{session_id}` | 会话详情 + 文档 + 历史意见 + 4 张票 + 最终报告（在 `session.final_report`） |
+| GET | `/api/sessions/{session_id}/export` | 导出 Markdown（会议信息、最终结论、投票汇总表、各轮发言、最终报告） |
 
-`rounds` 语义：1 = 仅依次陈述；2 = 依次陈述 + 一轮辩论（默认）。启动接口只返回 `session_id`、`status`、`rounds`；评审结果通过详情接口读取，`session` 含 `verdict` 与 `final_report`，响应另含 `document`、`messages`、`votes`。导出含会议信息、最终结论、投票汇总表、各轮发言与最终报告；PRD 要求的独立“待确认事项”章节尚未单列（内容目前包含在最终报告中）。
+`rounds` 语义：1 = 仅依次陈述；2 = 依次陈述 + 一轮辩论（默认）。启动接口成功时返回 `{session_id, status: "done", verdict, messages, votes, report}`；失败返回 502 中文 `detail`，不泄漏堆栈或 API Key。列表、详情与导出分别返回 `{sessions: [...]}`、`{session, document, messages, votes}` 与 `text/markdown; charset=utf-8`（文件名 `review_{session_id}.md`）。导出正文由 `reporting.build_export_markdown` 统一组装。
 
 ## 配置项（.env）
 
-`ANTHROPIC_API_KEY`（必填）、`CLAUDE_MODEL`（默认 `claude-opus-5-5`）、`ANTHROPIC_BASE_URL`、`CLAUDE_MAX_TOKENS`、`CLAUDE_TIMEOUT`、`DB_PATH`。PRD 目标新增 `MAX_DOC_CHARS`（默认 30000），当前未实现。缺少 API Key 时后台任务会在首次模型调用时抛出 `RuntimeError`，路由层的后台包装器会清理半成品并把会话标记为 `failed`；启动接口本身仍返回 202。
+`ANTHROPIC_API_KEY`（必填）、`CLAUDE_MODEL`（默认 `claude-opus-5-5`）、`ANTHROPIC_BASE_URL`、`CLAUDE_MAX_TOKENS`、`CLAUDE_TIMEOUT`、`DB_PATH`、`MAX_DOC_CHARS`（默认 30000）。缺少 API Key 时启动接口在首次模型调用时收到 `RuntimeError`，清理半成品、将会话标记为 `failed` 并返回 502。
 
-需求基线位于 `docs/PROJECT_PRD_V1.md`（V1.2）；`docs/项目设计文档.md` 为 V0 初稿，内容已整合并保留作历史版本。
+需求基线位于 `docs/PROJECT_PRD_V1.md`（V1.3）；`docs/项目设计文档.md` 为 V0 初稿，内容已整合并保留作历史版本。
 
 ## 工作流约定（个人习惯）
 
