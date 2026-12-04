@@ -26,6 +26,7 @@ REVIEWER_KEYS = ["product", "architect", "tester", "ux"]
 MODERATOR_KEY = "moderator"
 MAX_DEBATE_ROUNDS = 2
 VOTE_OPTIONS = ("通过", "有条件通过", "不通过")
+REASON_LABELS = frozenset(VOTE_OPTIONS)
 VOTES_MARKER = "<!--VOTES_JSON-->"
 
 
@@ -126,6 +127,60 @@ def _strip_code_fence(text: str) -> str:
     return text
 
 
+def validate_votes(payload: dict) -> list[dict]:
+    """校验主席输出的 4 张模拟票并返回固定顺序的规范化列表。
+
+    纯函数：不读写数据库、不调用模型、不读取环境变量，也不修改入参。
+    """
+    if not isinstance(payload, dict):
+        raise RuntimeError("投票 JSON 不是有效的对象")
+
+    votes = payload.get("votes")
+    if not isinstance(votes, list):
+        raise RuntimeError("投票 JSON 缺少 votes 列表")
+    if len(votes) != len(REVIEWER_KEYS):
+        raise RuntimeError("评审主席必须为 4 位专家各输出一张票")
+
+    normalized: list[dict] = []
+    seen: set[str] = set()
+    for item in votes:
+        if not isinstance(item, dict):
+            raise RuntimeError("投票条目格式不合法")
+
+        agent = item.get("agent")
+        if agent not in REVIEWER_KEYS:
+            raise RuntimeError(f"投票包含未知角色：{agent}")
+        if agent in seen:
+            raise RuntimeError(f"角色 {agent} 重复投票")
+        seen.add(agent)
+
+        vote = item.get("vote")
+        if isinstance(vote, str):
+            vote = vote.strip()
+        if vote not in VOTE_OPTIONS:
+            raise RuntimeError(f"角色 {agent} 的投票值不合法：{item.get('vote')}")
+
+        reason = item.get("reason")
+        reason = reason.strip() if isinstance(reason, str) else ""
+        if not reason:
+            raise RuntimeError(f"角色 {agent} 的投票理由为空")
+        if reason in REASON_LABELS:
+            raise RuntimeError(f"角色 {agent} 的投票理由过于简略")
+
+        normalized.append(
+            {
+                "agent": agent,
+                "agent_name": AGENTS[agent]["name"],
+                "vote": vote,
+                "reason": reason,
+            }
+        )
+
+    order = {key: index for index, key in enumerate(REVIEWER_KEYS)}
+    normalized.sort(key=lambda entry: order[entry["agent"]])
+    return normalized
+
+
 def parse_moderator_output(text: str) -> tuple[str, list[dict]]:
     """从主席输出中拆出 Markdown 报告与 4 张模拟票。"""
     if VOTES_MARKER in text:
@@ -146,44 +201,11 @@ def parse_moderator_output(text: str) -> tuple[str, list[dict]]:
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"评审主席输出的投票 JSON 无法解析：{exc}") from exc
 
-    votes = payload.get("votes")
-    if not isinstance(votes, list) or len(votes) != len(REVIEWER_KEYS):
-        raise RuntimeError("评审主席必须为 4 位专家各输出一张票")
-
-    normalized: list[dict] = []
-    seen: set[str] = set()
-    for item in votes:
-        if not isinstance(item, dict):
-            raise RuntimeError("投票条目格式不合法")
-        agent = item.get("agent")
-        vote = item.get("vote")
-        reason = str(item.get("reason", "")).strip()
-        if agent not in REVIEWER_KEYS:
-            raise RuntimeError(f"投票包含未知角色：{agent}")
-        if agent in seen:
-            raise RuntimeError(f"角色 {agent} 重复投票")
-        if vote not in VOTE_OPTIONS:
-            raise RuntimeError(f"角色 {agent} 的投票值不合法：{vote}")
-        if not reason:
-            raise RuntimeError(f"角色 {agent} 的投票理由为空")
-        if reason in VOTE_OPTIONS:
-            raise RuntimeError(f"角色 {agent} 的投票理由过于简略")
-        seen.add(agent)
-        normalized.append(
-            {
-                "agent": agent,
-                "agent_name": AGENTS[agent]["name"],
-                "vote": vote,
-                "reason": reason,
-            }
-        )
-
-    order = {key: index for index, key in enumerate(REVIEWER_KEYS)}
-    normalized.sort(key=lambda item: order[item["agent"]])
+    votes = validate_votes(payload)
     report = report_part.strip()
     if not report:
         raise RuntimeError("评审主席报告为空")
-    return report, normalized
+    return report, votes
 
 
 def compute_verdict(votes: list[dict]) -> str:
