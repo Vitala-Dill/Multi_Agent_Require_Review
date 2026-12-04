@@ -28,6 +28,7 @@ MAX_DEBATE_ROUNDS = 2
 VOTE_OPTIONS = ("通过", "有条件通过", "不通过")
 REASON_LABELS = frozenset(VOTE_OPTIONS)
 VOTES_MARKER = "<!--VOTES_JSON-->"
+REPORT_SECTIONS = ("评审概述", "主要风险清单", "优化建议清单", "投票汇总")
 
 
 def call_claude(system_prompt: str, user_prompt: str) -> str:
@@ -193,31 +194,59 @@ def validate_votes(payload: dict) -> list[dict]:
     return normalized
 
 
-def parse_moderator_output(text: str) -> tuple[str, list[dict]]:
-    """从主席输出中拆出 Markdown 报告与 4 张模拟票。"""
-    if VOTES_MARKER in text:
-        report_part, raw = text.split(VOTES_MARKER, 1)
-    else:
-        index = text.rfind('"votes"')
-        start = text.rfind("{", 0, index) if index != -1 else -1
-        if start == -1:
-            raise RuntimeError("评审主席未输出投票 JSON，报告格式不合法")
-        report_part, raw = text[:start], text[start:]
+def split_moderator_output(text: str) -> tuple[str, dict]:
+    """按唯一标记切分主席输出，返回报告文本与投票字典。
 
+    JSON 只做语法与类型校验，投票字段由 validate_votes 负责。
+    """
+    marker_count = text.count(VOTES_MARKER)
+    if marker_count == 0:
+        raise RuntimeError("主席输出缺少投票 JSON 标记")
+    if marker_count > 1:
+        raise RuntimeError("主席输出包含重复的投票 JSON 标记")
+
+    report_part, raw = text.split(VOTES_MARKER)
+    report = report_part.strip()
+    # 先去掉可选的 json 代码围栏，再按标准 JSON 解析。
     raw = _strip_code_fence(raw)
-    start, end = raw.find("{"), raw.rfind("}")
-    if start == -1 or end == -1 or end < start:
-        raise RuntimeError("评审主席输出的投票 JSON 不完整")
     try:
-        payload = json.loads(raw[start : end + 1])
+        payload = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"评审主席输出的投票 JSON 无法解析：{exc}") from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError("投票 JSON 不是有效的对象")
+    return report, payload
 
-    votes = validate_votes(payload)
-    report = report_part.strip()
+
+def validate_report_sections(report: str) -> None:
+    """校验四段标题按固定顺序出现；缺失或错序抛 RuntimeError。"""
+    headings: list[str] = []
+    for line in report.splitlines():
+        # 允许带 "## " 前缀或不带前缀的标题写法。
+        title = line.strip().lstrip("#").strip()
+        if title in REPORT_SECTIONS and title not in headings:
+            headings.append(title)
+
+    missing = [section for section in REPORT_SECTIONS if section not in headings]
+    if missing:
+        raise RuntimeError(f"评审报告缺少章节：{'、'.join(missing)}")
+    if headings != list(REPORT_SECTIONS):
+        raise RuntimeError("评审报告章节顺序不正确")
+
+
+def build_report_prompt(document: str, messages: list[dict]) -> str:
+    """渲染主席提示词，辩论记录使用全部消息。"""
+    return FINAL_REPORT_TEMPLATE.format(
+        document=document, discussion=format_history(messages)
+    )
+
+
+def parse_moderator_output(text: str) -> tuple[str, list[dict]]:
+    """从主席输出中拆出 Markdown 报告与 4 张模拟票。"""
+    report, payload = split_moderator_output(text)
     if not report:
         raise RuntimeError("评审主席报告为空")
-    return report, votes
+    return report, validate_votes(payload)
 
 
 def compute_verdict(votes: list[dict]) -> str:
