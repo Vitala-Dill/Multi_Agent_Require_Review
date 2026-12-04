@@ -303,26 +303,47 @@ def append_conclusion(report: str, votes: list[dict], verdict: str) -> str:
     )
 
 
+def _parse_report_output(raw: str) -> tuple[str, list[dict]]:
+    """切分并校验主席输出；校验失败统一抛 RuntimeError。"""
+    report, payload = split_moderator_output(raw)
+    if not report:
+        raise RuntimeError("评审主席报告为空")
+    validate_report_sections(report)
+    return report, validate_votes(payload)
+
+
+def generate_report(document: str, messages: list[dict]) -> dict:
+    """调用主席生成报告与投票；仅对输出校验失败重试一次。"""
+    prompt = build_report_prompt(document, messages)
+    # 模型调用位于 try 之外：网络异常与缺少 API Key 不触发重试。
+    raw = call_agent(MODERATOR_KEY, "report", prompt)
+    try:
+        report, votes = _parse_report_output(raw)
+    except RuntimeError as exc:
+        # 只有切分、四段结构或投票校验失败才追加修正提示，最多重试一次。
+        retry_prompt = (
+            f"{prompt}\n\n上一次输出不合法：{exc}。"
+            "请严格按系统提示重新输出：先写包含评审概述、主要风险清单、"
+            "优化建议清单、投票汇总四段的 Markdown 报告，再输出 "
+            f"{VOTES_MARKER} 和恰好 4 张票的 JSON。"
+        )
+        raw = call_agent(MODERATOR_KEY, "report_retry", retry_prompt)
+        report, votes = _parse_report_output(raw)
+
+    verdict = compute_verdict(votes)
+    return {
+        "report": append_conclusion(report, votes, verdict),
+        "votes": votes,
+        "verdict": verdict,
+    }
+
+
 def run_moderator(
     document: str, messages: list[dict]
 ) -> tuple[str, list[dict], str]:
-    prompt = FINAL_REPORT_TEMPLATE.format(
-        document=document, discussion=format_history(messages)
-    )
-    raw = call_claude(AGENTS[MODERATOR_KEY]["system"], prompt)
-    try:
-        report, votes = parse_moderator_output(raw)
-    except RuntimeError as exc:
-        retry_prompt = (
-            f"{prompt}\n\n上一次输出不合法：{exc}。"
-            "请严格按系统提示重新输出：先写 Markdown 报告，"
-            "再输出 <!--VOTES_JSON--> 和 4 张票的 JSON。"
-        )
-        raw = call_claude(AGENTS[MODERATOR_KEY]["system"], retry_prompt)
-        report, votes = parse_moderator_output(raw)
-
-    verdict = compute_verdict(votes)
-    return append_conclusion(report, votes, verdict), votes, verdict
+    """兼容旧调用：复用 generate_report 的单次重试逻辑。"""
+    result = generate_report(document, messages)
+    return result["report"], result["votes"], result["verdict"]
 
 
 def run_review(document: str, rounds: int = 2, on_message=None) -> dict:
