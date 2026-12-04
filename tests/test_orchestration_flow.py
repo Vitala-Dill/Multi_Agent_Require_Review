@@ -235,3 +235,35 @@ def test_run_review_verdict_matches_votes(fake_agent):
 
     assert result["verdict"] == agent_service.compute_verdict(result["votes"])
 
+
+# 任务 7：调度层验收
+
+
+def test_run_review_does_not_access_database(fake_agent, monkeypatch):
+    import database
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("run_review 不得访问数据库")
+
+    for name in (
+        "get_conn",
+        "save_message",
+        "save_votes",
+        "finish_session",
+        "claim_session",
+        "mark_session_failed",
+        "clear_session_results",
+    ):
+        if hasattr(database, name):
+            monkeypatch.setattr(database, name, forbidden)
+        if hasattr(agent_service, name):
+            monkeypatch.setattr(agent_service, name, forbidden)
+
+    _prepare_flow(fake_agent)
+
+    result = agent_service.run_review("需求文档正文", rounds=2)
+
+    assert len(result["messages"]) == 8
+    assert len(result["votes"]) == 4
+
+
