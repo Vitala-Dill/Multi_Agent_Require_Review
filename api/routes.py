@@ -180,13 +180,15 @@ def start_review(
     }
 
 
-@router.get("/review/sessions")
+@router.get("/sessions")
 def get_sessions():
+    """返回会话列表，包含状态与当前结论。"""
     return {"sessions": list_sessions()}
 
 
-@router.get("/review/session/{session_id}")
+@router.get("/sessions/{session_id}")
 def get_session_detail(session_id: str):
+    """返回一次评审会的完整过程；旧会话没有票数时返回空数组。"""
     session = get_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="会话不存在")
