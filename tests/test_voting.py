@@ -146,3 +146,95 @@ def test_validate_does_not_mutate_input():
     agent_service.validate_votes(payload)
 
     assert payload == original
+
+
+def _votes_from_values(values: tuple[str, ...] | list[str]) -> list[dict]:
+    return [
+        _vote(agent, value, f"{ROLE_NAMES[agent]}的具体理由")
+        for agent, value in zip(ROLE_ORDER, values)
+    ]
+
+
+def test_four_pass_is_pass():
+    assert agent_service.compute_verdict(_votes_from_values(["通过"] * 4)) == "通过"
+
+
+def test_one_conditional_is_conditional():
+    values = ["有条件通过", "通过", "通过", "通过"]
+
+    assert agent_service.compute_verdict(_votes_from_values(values)) == "有条件通过"
+
+
+def test_four_conditional_is_conditional():
+    values = ["有条件通过"] * 4
+
+    assert agent_service.compute_verdict(_votes_from_values(values)) == "有条件通过"
+
+
+def test_two_oppose_is_reject():
+    values = ["不通过", "不通过", "通过", "通过"]
+
+    assert agent_service.compute_verdict(_votes_from_values(values)) == "不通过"
+
+
+def test_three_oppose_is_reject():
+    values = ["不通过", "不通过", "不通过", "通过"]
+
+    assert agent_service.compute_verdict(_votes_from_values(values)) == "不通过"
+
+
+def test_two_oppose_dominates_conditional():
+    values = ["不通过", "不通过", "有条件通过", "有条件通过"]
+
+    assert agent_service.compute_verdict(_votes_from_values(values)) == "不通过"
+
+
+def test_one_oppose_with_conditional():
+    values = ["不通过", "有条件通过", "通过", "通过"]
+
+    assert agent_service.compute_verdict(_votes_from_values(values)) == "有条件通过"
+
+
+def test_four_oppose_is_reject():
+    values = ["不通过"] * 4
+
+    assert agent_service.compute_verdict(_votes_from_values(values)) == "不通过"
+
+
+@pytest.mark.parametrize("count", [3, 5])
+def test_compute_rejects_wrong_count(count):
+    votes = [_vote(ROLE_ORDER[index % len(ROLE_ORDER)]) for index in range(count)]
+
+    with pytest.raises(RuntimeError, match="4"):
+        agent_service.compute_verdict(votes)
+
+
+def test_compute_rejects_non_list():
+    with pytest.raises(RuntimeError):
+        agent_service.compute_verdict({"product": "通过"})
+
+
+def test_compute_rejects_invalid_vote():
+    votes = _votes_from_values(["通过"] * 4)
+    votes[0]["vote"] = "弃权"
+
+    with pytest.raises(RuntimeError, match="投票值不合法"):
+        agent_service.compute_verdict(votes)
+
+
+def test_reason_does_not_affect_verdict():
+    votes = _votes_from_values(["不通过", "通过", "通过", "通过"])
+    changed = copy.deepcopy(votes)
+    for item in changed:
+        item["reason"] = "完全不同的理由文本"
+
+    assert agent_service.compute_verdict(votes) == agent_service.compute_verdict(changed)
+
+
+def test_compute_does_not_mutate_input():
+    votes = _votes_from_values(["不通过", "有条件通过", "通过", "通过"])
+    original = copy.deepcopy(votes)
+
+    agent_service.compute_verdict(votes)
+
+    assert votes == original

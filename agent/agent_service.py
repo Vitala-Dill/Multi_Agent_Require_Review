@@ -209,10 +209,24 @@ def parse_moderator_output(text: str) -> tuple[str, list[dict]]:
 
 
 def compute_verdict(votes: list[dict]) -> str:
-    """按固定规则由程序计算结论，模型不得改写。"""
-    if sum(1 for item in votes if item["vote"] == "不通过") >= 2:
+    """按固定规则由程序计算结论，只读取 vote 字段，模型不得改写。"""
+    if not isinstance(votes, list) or len(votes) != len(REVIEWER_KEYS):
+        raise RuntimeError("结论计算需要恰好 4 张投票")
+
+    values: list[str] = []
+    for item in votes:
+        if not isinstance(item, dict):
+            raise RuntimeError("投票条目格式不合法")
+        vote = item.get("vote")
+        if isinstance(vote, str):
+            vote = vote.strip()
+        if vote not in VOTE_OPTIONS:
+            raise RuntimeError(f"投票值不合法：{item.get('vote')}")
+        values.append(vote)
+
+    if values.count("不通过") >= 2:
         return "不通过"
-    if any(item["vote"] == "有条件通过" for item in votes):
+    if "有条件通过" in values:
         return "有条件通过"
     return "通过"
 
