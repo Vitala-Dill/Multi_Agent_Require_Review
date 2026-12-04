@@ -1,7 +1,12 @@
 """Agent 调度、Claude API 调用与辩论流程。"""
 
+import contextvars
 import json
+import logging
 import os
+import re
+import time
+from contextlib import contextmanager
 
 import requests
 from dotenv import load_dotenv
@@ -17,6 +22,8 @@ from .prompts import (
 
 load_dotenv()
 
+logger = logging.getLogger(__name__)
+
 API_URL = os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/")
 MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
 MAX_TOKENS = int(os.getenv("CLAUDE_MAX_TOKENS", "4096"))
@@ -30,33 +37,181 @@ REASON_LABELS = frozenset(VOTE_OPTIONS)
 VOTES_MARKER = "<!--VOTES_JSON-->"
 REPORT_SECTIONS = ("评审概述", "主要风险清单", "优化建议清单", "投票汇总")
 
+DEFAULT_MAX_MODEL_CALLS = 10
+REPORT_RETRY_LIMIT = 1
+_NUMBERING_PREFIX = re.compile(r"^[一二三四五六七八九十]+、\s*")
+
+_MODEL_BUDGET: contextvars.ContextVar["CallBudget | None"] = contextvars.ContextVar(
+    "model_call_budget", default=None
+)
+_CALL_CONTEXT: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "model_call_context", default=None
+)
+
+
+class CallBudget:
+    """单次评审的模型调用上限与 token 累计。"""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self.calls = 0
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self.started = time.perf_counter()
+
+    def consume(self) -> None:
+        if self.calls >= self.limit:
+            raise RuntimeError(
+                f"本次评审模型调用次数超过上限 {self.limit}，已终止"
+            )
+        self.calls += 1
+
+    def add_usage(self, input_tokens, output_tokens) -> None:
+        if isinstance(input_tokens, int):
+            self.input_tokens += input_tokens
+        if isinstance(output_tokens, int):
+            self.output_tokens += output_tokens
+
+
+def max_model_calls() -> int:
+    """读取单次评审调用上限；非法配置或非正数回退默认值。"""
+    raw = os.getenv("MAX_MODEL_CALLS")
+    try:
+        value = int(raw) if raw is not None else DEFAULT_MAX_MODEL_CALLS
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_MODEL_CALLS
+    return value if value > 0 else DEFAULT_MAX_MODEL_CALLS
+
+
+def model_thinking() -> str:
+    """DeepSeek 默认关闭 thinking，避免推理 token 挤占报告输出预算。"""
+    return os.getenv("MODEL_THINKING", "disabled").strip().lower()
+
+
+@contextmanager
+def call_budget(limit: int | None = None):
+    """在当前上下文内启用调用预算，退出时恢复上一层上下文。"""
+    budget = CallBudget(limit if limit is not None else max_model_calls())
+    token = _MODEL_BUDGET.set(budget)
+    try:
+        yield budget
+    finally:
+        _MODEL_BUDGET.reset(token)
+
+
+def _log_call(
+    context: dict,
+    *,
+    status: str,
+    started: float,
+    http_status=None,
+    input_tokens=None,
+    output_tokens=None,
+    budget: "CallBudget | None" = None,
+    error: str | None = None,
+) -> None:
+    record = {
+        "event": "model_call",
+        "agent": context.get("agent"),
+        "stage": context.get("stage"),
+        "model": MODEL,
+        "thinking": model_thinking(),
+        "status": status,
+        "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
+        "http_status": http_status,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "call_index": budget.calls if budget else None,
+        "call_limit": budget.limit if budget else None,
+    }
+    if error:
+        record["error"] = error
+    logger.info(json.dumps(record, ensure_ascii=False))
+
 
 def call_claude(system_prompt: str, user_prompt: str) -> str:
     api_key = os.getenv("ANTHROPIC_API_KEY")
     if not api_key:
         raise RuntimeError("未配置 ANTHROPIC_API_KEY，请在 .env 中填写后重试")
 
-    response = requests.post(
-        f"{API_URL}/v1/messages",
-        headers={
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        },
-        json={
-            "model": MODEL,
-            "max_tokens": MAX_TOKENS,
-            "system": system_prompt,
-            "messages": [{"role": "user", "content": user_prompt}],
-        },
-        timeout=TIMEOUT,
-    )
+    context = _CALL_CONTEXT.get() or {}
+    budget = _MODEL_BUDGET.get()
+    if budget is not None:
+        try:
+            budget.consume()
+        except RuntimeError:
+            logger.warning(
+                json.dumps(
+                    {
+                        "event": "budget_exceeded",
+                        "agent": context.get("agent"),
+                        "stage": context.get("stage"),
+                        "call_limit": budget.limit,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            raise
+
+    started = time.perf_counter()
+    payload = {
+        "model": MODEL,
+        "max_tokens": MAX_TOKENS,
+        "system": system_prompt,
+        "messages": [{"role": "user", "content": user_prompt}],
+    }
+    if model_thinking() == "disabled":
+        payload["thinking"] = {"type": "disabled"}
+    try:
+        response = requests.post(
+            f"{API_URL}/v1/messages",
+            headers={
+                "x-api-key": api_key,
+                "Authorization": f"Bearer {api_key}",
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            },
+            json=payload,
+            timeout=TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        _log_call(
+            context,
+            status="network_error",
+            started=started,
+            budget=budget,
+            error=type(exc).__name__,
+        )
+        raise
+
     if response.status_code != 200:
+        _log_call(
+            context,
+            status="http_error",
+            started=started,
+            http_status=response.status_code,
+            budget=budget,
+        )
         raise RuntimeError(
-            f"Claude API 调用失败（{response.status_code}）：{response.text[:500]}"
+            f"模型 API 调用失败（{response.status_code}）：{response.text[:500]}"
         )
 
     data = response.json()
+    usage = data.get("usage") or {}
+    input_tokens = usage.get("input_tokens")
+    output_tokens = usage.get("output_tokens")
+    if budget is not None:
+        budget.add_usage(input_tokens, output_tokens)
+    _log_call(
+        context,
+        status="ok",
+        started=started,
+        http_status=response.status_code,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        budget=budget,
+    )
+
     text = "".join(
         block.get("text", "")
         for block in data.get("content", [])
@@ -72,7 +227,11 @@ def call_agent(agent_key: str, stage: str, user_prompt: str) -> str:
     """
     # AGENTS[agent_key] 在角色未知时直接抛 KeyError，不吞成其他异常。
     system_prompt = AGENTS[agent_key]["system"]
-    return call_claude(system_prompt, user_prompt).strip()
+    token = _CALL_CONTEXT.set({"agent": agent_key, "stage": stage})
+    try:
+        return call_claude(system_prompt, user_prompt).strip()
+    finally:
+        _CALL_CONTEXT.reset(token)
 
 
 def _opinion(agent_key: str, round_no: int, content: str) -> dict:
@@ -222,11 +381,16 @@ def split_moderator_output(text: str) -> tuple[str, dict]:
 
 
 def validate_report_sections(report: str) -> None:
-    """校验四段标题按固定顺序出现；缺失或错序抛 RuntimeError。"""
+    """校验四段标题按固定顺序出现；缺失或错序抛 RuntimeError。
+
+    同时接受 "## 评审概述" 与 "## 一、评审概述" 两种标题写法。
+    """
     headings: list[str] = []
     for line in report.splitlines():
-        # 允许带 "## " 前缀或不带前缀的标题写法。
-        title = line.strip().lstrip("#").strip()
+        title = line.strip()
+        if title.startswith("#"):
+            title = title.lstrip("#").strip()
+        title = _NUMBERING_PREFIX.sub("", title)
         if title in REPORT_SECTIONS and title not in headings:
             headings.append(title)
 
@@ -316,22 +480,34 @@ def _parse_report_output(raw: str) -> tuple[str, list[dict]]:
 
 
 def generate_report(document: str, messages: list[dict]) -> dict:
-    """调用主席生成报告与投票；仅对输出校验失败重试一次。"""
+    """调用主席生成报告与投票；仅对输出校验失败重试，次数有上限。"""
     prompt = build_report_prompt(document, messages)
     # 模型调用位于 try 之外：网络异常与缺少 API Key 不触发重试。
     raw = call_agent(MODERATOR_KEY, "report", prompt)
-    try:
-        report, votes = _parse_report_output(raw)
-    except RuntimeError as exc:
-        # 只有切分、四段结构或投票校验失败才追加修正提示，最多重试一次。
-        retry_prompt = (
-            f"{prompt}\n\n上一次输出不合法：{exc}。"
-            "请严格按系统提示重新输出：先写包含评审概述、主要风险清单、"
-            "优化建议清单、投票汇总四段的 Markdown 报告，再输出 "
-            f"{VOTES_MARKER} 和恰好 4 张票的 JSON。"
-        )
-        raw = call_agent(MODERATOR_KEY, "report_retry", retry_prompt)
-        report, votes = _parse_report_output(raw)
+    for attempt in range(REPORT_RETRY_LIMIT + 1):
+        try:
+            report, votes = _parse_report_output(raw)
+            break
+        except RuntimeError as exc:
+            if attempt >= REPORT_RETRY_LIMIT:
+                raise
+            logger.warning(
+                json.dumps(
+                    {
+                        "event": "report_retry",
+                        "attempt": attempt + 1,
+                        "error": str(exc),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            retry_prompt = (
+                f"{prompt}\n\n上一次输出不合法：{exc}。"
+                "请严格按系统提示重新输出：先写包含评审概述、主要风险清单、"
+                "优化建议清单、投票汇总四段的 Markdown 报告，再输出 "
+                f"{VOTES_MARKER} 和恰好 4 张票的 JSON。"
+            )
+            raw = call_agent(MODERATOR_KEY, "report_retry", retry_prompt)
 
     verdict = compute_verdict(votes)
     return {
@@ -346,11 +522,31 @@ def run_review(document: str, rounds: int = 2, on_message=None) -> dict:
     if rounds not in (1, MAX_DEBATE_ROUNDS):
         raise ValueError("辩论轮数只能是 1 或 2")
 
-    messages = run_round1(document, on_message=on_message)
-    if rounds >= 2:
-        messages.extend(run_round2(document, messages, on_message=on_message))
+    with call_budget() as budget:
+        try:
+            messages = run_round1(document, on_message=on_message)
+            if rounds >= 2:
+                messages.extend(run_round2(document, messages, on_message=on_message))
 
-    result = generate_report(document, messages)
+            result = generate_report(document, messages)
+        finally:
+            logger.info(
+                json.dumps(
+                    {
+                        "event": "review_summary",
+                        "rounds": rounds,
+                        "calls": budget.calls,
+                        "call_limit": budget.limit,
+                        "input_tokens": budget.input_tokens,
+                        "output_tokens": budget.output_tokens,
+                        "elapsed_ms": round(
+                            (time.perf_counter() - budget.started) * 1000, 1
+                        ),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+
     return {
         "messages": messages,
         "votes": result["votes"],
