@@ -1,6 +1,7 @@
 """投票校验与结论计算的纯函数测试。"""
 
 import copy
+import itertools
 
 import pytest
 
@@ -228,7 +229,9 @@ def test_reason_does_not_affect_verdict():
     for item in changed:
         item["reason"] = "完全不同的理由文本"
 
-    assert agent_service.compute_verdict(votes) == agent_service.compute_verdict(changed)
+    assert agent_service.compute_verdict(votes) == agent_service.compute_verdict(
+        changed
+    )
 
 
 def test_compute_does_not_mutate_input():
@@ -238,3 +241,59 @@ def test_compute_does_not_mutate_input():
     agent_service.compute_verdict(votes)
 
     assert votes == original
+
+
+COMBINATIONS = list(itertools.product(agent_service.VOTE_OPTIONS, repeat=4))
+
+
+def _expected_verdict(values: tuple[str, ...]) -> str:
+    if values.count("不通过") >= 2:
+        return "不通过"
+    if "有条件通过" in values:
+        return "有条件通过"
+    return "通过"
+
+
+@pytest.mark.parametrize("values", COMBINATIONS)
+def test_all_key_vote_combinations(values):
+    votes = _votes_from_values(list(values))
+
+    assert agent_service.compute_verdict(votes) == _expected_verdict(values)
+
+
+def test_verdict_distribution():
+    counts = {option: 0 for option in agent_service.VOTE_OPTIONS}
+    for values in COMBINATIONS:
+        counts[agent_service.compute_verdict(_votes_from_values(list(values)))] += 1
+
+    expected_reject = sum(
+        1 for values in COMBINATIONS if values.count("不通过") >= 2
+    )
+    expected_conditional = sum(
+        1
+        for values in COMBINATIONS
+        if values.count("不通过") < 2 and "有条件通过" in values
+    )
+    expected_pass = sum(
+        1
+        for values in COMBINATIONS
+        if values.count("不通过") < 2 and "有条件通过" not in values
+    )
+
+    assert counts == {
+        "通过": expected_pass,
+        "有条件通过": expected_conditional,
+        "不通过": expected_reject,
+    }
+    assert sum(counts.values()) == 81
+    assert all(count > 0 for count in counts.values())
+
+
+@pytest.mark.parametrize("values", COMBINATIONS)
+def test_validate_then_compute_roundtrip(values):
+    payload = {"votes": list(reversed(_votes_from_values(list(values))))}
+
+    normalized = agent_service.validate_votes(payload)
+
+    assert [item["agent"] for item in normalized] == ROLE_ORDER
+    assert agent_service.compute_verdict(normalized) == _expected_verdict(values)
