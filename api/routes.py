@@ -4,18 +4,12 @@ import logging
 import os
 import uuid
 
-from fastapi import (
-    APIRouter,
-    BackgroundTasks,
-    File,
-    HTTPException,
-    UploadFile,
-    status,
-)
+import requests
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from agent.agent_service import run_review_session
+from agent.agent_service import run_review
 from database import (
     claim_session,
     clear_session_results,
@@ -26,6 +20,7 @@ from database import (
     get_votes,
     list_sessions,
     mark_session_failed,
+    save_review_result,
 )
 
 router = APIRouter(prefix="/api", tags=["review"])
@@ -48,21 +43,33 @@ def max_doc_chars() -> int:
 
 class ReviewRequest(BaseModel):
     rounds: int = Field(
-        default=2, ge=1, le=2, description="辩论轮数，1-2（最多两轮辩论）"
+        default=2,
+        strict=True,
+        ge=1,
+        le=2,
+        description="辩论轮数，1-2（最多两轮辩论）",
     )
 
 
-def _run_review_job(session_id: str, rounds: int) -> None:
-    """后台执行评审，失败时清理半成品并将会话标记为 failed。"""
+def _safe_error_detail(exc: RuntimeError) -> str:
+    """回传项目自身的中文异常信息，并抹掉可能出现的 API Key。"""
+    detail = str(exc).strip() or "评审失败，请稍后重试"
+    api_key = os.getenv("ANTHROPIC_API_KEY")
+    if api_key:
+        detail = detail.replace(api_key, "***")
+    return detail
+
+
+def _cleanup_failed_session(session_id: str) -> None:
+    """清理半成品并标记失败；清理本身的异常不得覆盖原始 502。"""
     try:
-        run_review_session(session_id, rounds=rounds)
+        clear_session_results(session_id)
     except Exception:
-        logger.exception("会话 %s 评审失败", session_id)
-        try:
-            clear_session_results(session_id)
-        except Exception:
-            logger.exception("清理会话 %s 的残留结果失败", session_id)
+        logger.exception("清理会话 %s 的残留结果失败", session_id)
+    try:
         mark_session_failed(session_id)
+    except Exception:
+        logger.exception("将会话 %s 标记为 failed 失败", session_id)
 
 
 @router.post("/upload")
@@ -105,22 +112,22 @@ async def upload_requirement(file: UploadFile = File(...)):
     }
 
 
-@router.post(
-    "/review/start/{session_id}",
-    status_code=status.HTTP_202_ACCEPTED,
-)
+@router.post("/review/{session_id}")
 def start_review(
     session_id: str,
-    background_tasks: BackgroundTasks,
     payload: ReviewRequest | None = None,
 ):
+    """同步执行一次评审；抢占成功后才调用模型，失败清理后返回 502。"""
     session = get_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="会话不存在")
-    if not get_document(session_id):
+
+    document = get_document(session_id)
+    if not document or not str(document.get("content") or "").strip():
         raise HTTPException(status_code=400, detail="会话缺少需求文档")
 
     rounds = payload.rounds if payload else 2
+    # 原子抢占：并发请求中只有一个能把 pending/failed 改成 running。
     if not claim_session(session_id, rounds):
         current = get_session(session_id)
         if not current:
@@ -133,8 +140,44 @@ def start_review(
             )
         raise HTTPException(status_code=409, detail="该会话当前不可启动评审")
 
-    background_tasks.add_task(_run_review_job, session_id, rounds)
-    return {"session_id": session_id, "status": "running", "rounds": rounds}
+    # 模型调用期间不持有数据库连接；结果统一在成功后一次性写入。
+    try:
+        result = run_review(document["content"], rounds=rounds)
+    except requests.RequestException:
+        _cleanup_failed_session(session_id)
+        raise HTTPException(
+            status_code=502,
+            detail="模型调用失败，请检查网络或 API 配置后重试",
+        ) from None
+    except RuntimeError as exc:
+        _cleanup_failed_session(session_id)
+        raise HTTPException(
+            status_code=502, detail=_safe_error_detail(exc)
+        ) from None
+    except Exception:
+        logger.exception("会话 %s 评审失败", session_id)
+        _cleanup_failed_session(session_id)
+        raise HTTPException(
+            status_code=502, detail="评审失败，请稍后重试"
+        ) from None
+
+    try:
+        save_review_result(session_id, result)
+    except Exception:
+        logger.exception("会话 %s 评审结果保存失败", session_id)
+        _cleanup_failed_session(session_id)
+        raise HTTPException(
+            status_code=502, detail="评审结果保存失败，请重试"
+        ) from None
+
+    return {
+        "session_id": session_id,
+        "status": "done",
+        "verdict": result["verdict"],
+        "messages": result["messages"],
+        "votes": result["votes"],
+        "report": result["report"],
+    }
 
 
 @router.get("/review/sessions")
