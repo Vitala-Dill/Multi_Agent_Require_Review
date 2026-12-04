@@ -199,11 +199,17 @@ input {
 }
 
 .card {
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow);
   padding: 22px;
+}
+
+.overview-grid > *,
+.view > * {
+  min-width: 0;
 }
 
 .card h2 {
@@ -372,6 +378,7 @@ summary:focus-visible {
 
 .table-wrap {
   width: 100%;
+  min-width: 0;
   overflow-x: auto;
 }
 

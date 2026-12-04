@@ -38,6 +38,7 @@ VOTES_MARKER = "<!--VOTES_JSON-->"
 REPORT_SECTIONS = ("评审概述", "主要风险清单", "优化建议清单", "投票汇总")
 
 DEFAULT_MAX_MODEL_CALLS = 10
+DEFAULT_REVIEW_TIMEOUT = 900
 REPORT_RETRY_LIMIT = 1
 _NUMBERING_PREFIX = re.compile(r"^[一二三四五六七八九十]+、\s*")
 
@@ -49,17 +50,30 @@ _CALL_CONTEXT: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
 )
 
 
-class CallBudget:
-    """单次评审的模型调用上限与 token 累计。"""
+class ReviewTimeout(RuntimeError):
+    """单次评审总时长超限。"""
 
-    def __init__(self, limit: int):
+
+class CallBudget:
+    """单次评审的模型调用上限、总时长上限与 token 累计。"""
+
+    def __init__(self, limit: int, timeout: int | None = None):
         self.limit = limit
+        self.timeout = timeout if timeout is not None else review_timeout()
         self.calls = 0
         self.input_tokens = 0
         self.output_tokens = 0
         self.started = time.perf_counter()
+        self.deadline = self.started + self.timeout
+
+    def remaining(self) -> float:
+        return self.deadline - time.perf_counter()
 
     def consume(self) -> None:
+        if self.remaining() <= 0:
+            raise ReviewTimeout(
+                f"本次评审超过总时长上限 {self.timeout} 秒，已终止"
+            )
         if self.calls >= self.limit:
             raise RuntimeError(
                 f"本次评审模型调用次数超过上限 {self.limit}，已终止"
@@ -83,15 +97,28 @@ def max_model_calls() -> int:
     return value if value > 0 else DEFAULT_MAX_MODEL_CALLS
 
 
+def review_timeout() -> int:
+    """读取单次评审总时长上限；非法配置或非正数回退默认值。"""
+    raw = os.getenv("REVIEW_TIMEOUT")
+    try:
+        value = int(raw) if raw is not None else DEFAULT_REVIEW_TIMEOUT
+    except (TypeError, ValueError):
+        return DEFAULT_REVIEW_TIMEOUT
+    return value if value > 0 else DEFAULT_REVIEW_TIMEOUT
+
+
 def model_thinking() -> str:
     """DeepSeek 默认关闭 thinking，避免推理 token 挤占报告输出预算。"""
     return os.getenv("MODEL_THINKING", "disabled").strip().lower()
 
 
 @contextmanager
-def call_budget(limit: int | None = None):
+def call_budget(limit: int | None = None, timeout: int | None = None):
     """在当前上下文内启用调用预算，退出时恢复上一层上下文。"""
-    budget = CallBudget(limit if limit is not None else max_model_calls())
+    budget = CallBudget(
+        limit if limit is not None else max_model_calls(),
+        timeout,
+    )
     token = _MODEL_BUDGET.set(budget)
     try:
         yield budget
@@ -123,6 +150,7 @@ def _log_call(
         "output_tokens": output_tokens,
         "call_index": budget.calls if budget else None,
         "call_limit": budget.limit if budget else None,
+        "review_timeout_s": budget.timeout if budget else None,
     }
     if error:
         record["error"] = error
@@ -139,6 +167,19 @@ def call_claude(system_prompt: str, user_prompt: str) -> str:
     if budget is not None:
         try:
             budget.consume()
+        except ReviewTimeout:
+            logger.warning(
+                json.dumps(
+                    {
+                        "event": "review_timeout",
+                        "agent": context.get("agent"),
+                        "stage": context.get("stage"),
+                        "review_timeout_s": budget.timeout,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            raise
         except RuntimeError:
             logger.warning(
                 json.dumps(
@@ -154,6 +195,8 @@ def call_claude(system_prompt: str, user_prompt: str) -> str:
             raise
 
     started = time.perf_counter()
+    remaining = budget.remaining() if budget is not None else TIMEOUT
+    request_timeout = min(TIMEOUT, max(0.1, remaining))
     payload = {
         "model": MODEL,
         "max_tokens": MAX_TOKENS,
@@ -172,7 +215,7 @@ def call_claude(system_prompt: str, user_prompt: str) -> str:
                 "content-type": "application/json",
             },
             json=payload,
-            timeout=TIMEOUT,
+            timeout=request_timeout,
         )
     except requests.RequestException as exc:
         _log_call(
@@ -193,7 +236,7 @@ def call_claude(system_prompt: str, user_prompt: str) -> str:
             budget=budget,
         )
         raise RuntimeError(
-            f"模型 API 调用失败（{response.status_code}）：{response.text[:500]}"
+            f"模型 API 调用失败（HTTP {response.status_code}），请检查模型配置后重试"
         )
 
     data = response.json()
@@ -537,6 +580,7 @@ def run_review(document: str, rounds: int = 2, on_message=None) -> dict:
                         "rounds": rounds,
                         "calls": budget.calls,
                         "call_limit": budget.limit,
+                        "timeout_s": budget.timeout,
                         "input_tokens": budget.input_tokens,
                         "output_tokens": budget.output_tokens,
                         "elapsed_ms": round(

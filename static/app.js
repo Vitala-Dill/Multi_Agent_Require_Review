@@ -28,6 +28,9 @@ const VERDICT_CLASS = {
   不通过: "verdict-reject",
 };
 
+const REVIEW_REQUEST_TIMEOUT_MS = 20 * 60 * 1000;
+const REVIEW_POLL_INTERVAL_MS = 5000;
+
 const state = {
   sessions: [],
   currentId: null,
@@ -41,6 +44,10 @@ const state = {
   uploadLoading: false,
   sessionRequest: 0,
   sessionsRequest: 0,
+  reviewStartedAt: null,
+  reviewTimer: null,
+  pollTimer: null,
+  polling: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -105,6 +112,83 @@ function roundLabel(round) {
     return "第二轮";
   }
   return `第 ${round} 轮`;
+}
+
+function formatElapsed(milliseconds) {
+  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return minutes ? `${minutes} 分 ${seconds} 秒` : `${seconds} 秒`;
+}
+
+function stopReviewTimer() {
+  if (state.reviewTimer) {
+    clearInterval(state.reviewTimer);
+    state.reviewTimer = null;
+  }
+  state.reviewStartedAt = null;
+}
+
+function updateReviewTimer() {
+  if (!state.session || state.loadingId !== state.session.id || !state.reviewStartedAt) {
+    return;
+  }
+  $("stage-note").textContent =
+    `评审请求进行中，已用时 ${formatElapsed(Date.now() - state.reviewStartedAt)}`;
+}
+
+function startReviewTimer(sessionId) {
+  stopReviewTimer();
+  state.reviewStartedAt = Date.now();
+  state.loadingId = sessionId;
+  updateReviewTimer();
+  state.reviewTimer = setInterval(updateReviewTimer, 1000);
+}
+
+function stopPolling() {
+  if (state.pollTimer) {
+    clearInterval(state.pollTimer);
+    state.pollTimer = null;
+  }
+  state.polling = false;
+}
+
+function startPolling(sessionId) {
+  if (state.pollTimer) {
+    return;
+  }
+  state.pollTimer = setInterval(async () => {
+    if (!state.currentId || state.currentId !== sessionId) {
+      stopPolling();
+      return;
+    }
+    if (state.polling) {
+      return;
+    }
+    state.polling = true;
+    try {
+      await loadSession(sessionId, { silent: true });
+      if (!state.session || state.session.status !== "running") {
+        stopPolling();
+      }
+    } finally {
+      state.polling = false;
+    }
+  }, REVIEW_POLL_INTERVAL_MS);
+}
+
+function syncPolling() {
+  const session = state.session;
+  if (
+    session &&
+    session.status === "running" &&
+    !state.loadingId &&
+    state.currentId === session.id
+  ) {
+    startPolling(session.id);
+  } else {
+    stopPolling();
+  }
 }
 
 function summary(text, maxLength = 90) {
@@ -388,6 +472,7 @@ async function loadSession(sessionId, options = {}) {
       state.selectedRound = rounds.length ? rounds[rounds.length - 1] : null;
     }
     renderMeeting();
+    syncPolling();
     if (!options.silent) {
       hideAlert();
     }
@@ -395,6 +480,7 @@ async function loadSession(sessionId, options = {}) {
     if (requestId !== state.sessionRequest || state.currentId !== sessionId) {
       return;
     }
+    stopPolling();
     if (error instanceof ApiError && error.status === 404) {
       $("meeting-title").textContent = "会话不存在";
       $("meeting-meta").textContent = "";
@@ -537,9 +623,11 @@ function renderStages() {
   if (session.status === "pending") {
     note.textContent = "等待开始评审";
   } else if (state.loadingId === session.id) {
-    note.textContent = "评审请求进行中，完成后自动更新";
+    note.textContent = state.reviewStartedAt
+      ? `评审请求进行中，已用时 ${formatElapsed(Date.now() - state.reviewStartedAt)}`
+      : "评审请求进行中，完成后自动更新";
   } else if (session.status === "running") {
-    note.textContent = "另一个请求正在评审，可点击“刷新状态”查看结果";
+    note.textContent = "评审进行中，页面会自动刷新结果；也可点击“刷新状态”";
   } else if (session.status === "failed") {
     note.textContent = "上次评审失败，可重新评审";
   } else if (session.status === "done") {
@@ -795,14 +883,20 @@ async function startReview() {
   const sessionId = session.id;
   const rounds = Number($("rounds-select").value) === 1 ? 1 : 2;
   state.loadingId = sessionId;
+  startReviewTimer(sessionId);
   renderStatus();
   renderActions();
   renderStages();
   showAlert(
-    `评审进行中，请稍候…（${rounds === 1 ? "1 轮陈述" : "2 轮陈述与辩论"}，可能需要数分钟）`,
+    `评审进行中，请稍候…（${rounds === 1 ? "1 轮陈述" : "2 轮陈述与辩论"}，可能需要数分钟，最长约 15 分钟）`,
     "info"
   );
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(
+    () => controller.abort(),
+    REVIEW_REQUEST_TIMEOUT_MS
+  );
   try {
     const result = await requestJson(
       `/api/review/${encodeURIComponent(sessionId)}`,
@@ -810,6 +904,7 @@ async function startReview() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rounds }),
+        signal: controller.signal,
       }
     );
     if (state.currentId === sessionId) {
@@ -818,10 +913,19 @@ async function startReview() {
       showAlert("评审完成，已生成结论与报告。", "success");
     }
   } catch (error) {
-    const detail = error instanceof ApiError
-      ? error.detail
-      : "评审请求失败，请检查网络后重试。";
-    showAlert(detail, "error");
+    if (state.currentId === sessionId) {
+      if (error && error.name === "AbortError") {
+        showAlert(
+          "评审请求超时，服务端可能仍在处理，请稍后刷新会话查看结果。",
+          "error"
+        );
+      } else {
+        const detail = error instanceof ApiError
+          ? error.detail
+          : "评审请求失败，请检查网络后重试。";
+        showAlert(detail, "error");
+      }
+    }
     if (state.currentId === sessionId) {
       try {
         await loadSession(sessionId, { silent: true });
@@ -830,17 +934,21 @@ async function startReview() {
       }
     }
   } finally {
+    clearTimeout(timeoutId);
     state.loadingId = null;
+    stopReviewTimer();
     if (state.session) {
       renderStatus();
       renderActions();
       renderStages();
     }
+    syncPolling();
   }
 }
 
 function route() {
   hideAlert();
+  stopPolling();
   const match = window.location.hash.match(/^#\/session\/([^/?#]+)/);
   if (match) {
     const sessionId = decodeURIComponent(match[1]);
