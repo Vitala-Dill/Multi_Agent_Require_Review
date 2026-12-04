@@ -97,6 +97,16 @@ function formatTime(value) {
   });
 }
 
+function roundLabel(round) {
+  if (round === 1) {
+    return "第一轮";
+  }
+  if (round === 2) {
+    return "第二轮";
+  }
+  return `第 ${round} 轮`;
+}
+
 function summary(text, maxLength = 90) {
   const normalized = String(text || "").replace(/\s+/g, " ").trim();
   if (!normalized) {
@@ -601,7 +611,8 @@ function renderRoundTabs() {
   }
 
   for (const round of rounds) {
-    const button = el("button", "tab", round === 1 ? "第一轮" : `第 ${round} 轮`);
+    const label = roundLabel(round);
+    const button = el("button", "tab", label);
     button.type = "button";
     button.setAttribute("role", "tab");
     button.setAttribute("aria-selected", String(round === state.selectedRound));
@@ -645,7 +656,7 @@ function renderMessages() {
         message.agent_name || AGENT_NAMES[message.agent] || message.agent
       )
     );
-    head.append(el("span", "muted", `第 ${message.round} 轮`));
+    head.append(el("span", "muted", roundLabel(message.round)));
     card.append(head);
     card.append(el("p", "message-content", message.content || ""));
     list.append(card);

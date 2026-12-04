@@ -1,5 +1,6 @@
 """FastAPI 主入口。"""
 
+import mimetypes
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -17,6 +18,9 @@ from database import init_db  # noqa: E402
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
+
+# Windows 注册表可能把 .js 识别为 text/plain，显式注册以保证浏览器按脚本加载。
+mimetypes.add_type("text/javascript", ".js")
 
 
 @asynccontextmanager
