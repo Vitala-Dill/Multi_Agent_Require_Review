@@ -780,9 +780,9 @@ GET  /api/sessions/{id}/export   → 200 text/markdown（附件）
 | `tests/backend/test_api_review.py` | 22 | 状态机、成功/失败、重试、并发 409、轮次校验、错误映射、API Key 脱敏 |
 | `tests/backend/test_api_sessions.py` | 11 | 列表、详情、旧会话、投票顺序、Markdown 导出、敏感信息不泄漏 |
 | `tests/backend/test_persistence.py` | 2 | 重启后列表/详情/导出仍可访问；失败会话无残留 |
-| `tests/frontend/test_frontend_static.py` | 7 | 页面结构、静态资源、安全渲染静态检查 |
+| `tests/frontend/test_frontend_static.py` | 9 | 页面结构、静态资源、安全渲染、上传提示与 404 跳转静态检查 |
 
-最近一次后端测试报告见 `tests/backend/单元测试报告.md`：收集 434 个用例，433 通过，0 失败，1 跳过（真实模型 e2e 默认关闭）。
+最近一次后端测试报告见 `tests/backend/单元测试报告.md`：收集 436 个用例，435 通过，0 失败，1 跳过（真实模型 e2e 默认关闭）。
 
 ### 7.3 影响 API 行为的配置项
 

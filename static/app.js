@@ -232,6 +232,8 @@ async function requestJson(url, options = {}) {
 }
 
 let alertTimer = null;
+// 导航或详情加载会清空提示，跨页面的提示先暂存，由目标页面消费。
+let pendingNotice = null;
 
 function showAlert(message, kind = "info") {
   const box = $("alert");
@@ -255,6 +257,27 @@ function hideAlert() {
     alertTimer = null;
   }
   $("alert").hidden = true;
+}
+
+function showPendingNotice(sessionId) {
+  if (!pendingNotice) {
+    return;
+  }
+  if (pendingNotice.sessionId !== null && pendingNotice.sessionId !== sessionId) {
+    return;
+  }
+  const notice = pendingNotice;
+  pendingNotice = null;
+  showAlert(notice.message, notice.kind);
+}
+
+function clearPendingNotice(sessionId) {
+  if (
+    pendingNotice &&
+    (pendingNotice.sessionId === null || pendingNotice.sessionId === sessionId)
+  ) {
+    pendingNotice = null;
+  }
 }
 
 function statusBadge(status) {
@@ -421,7 +444,11 @@ async function uploadFile() {
     if (!sessionId) {
       throw new ApiError(500, "上传成功但未返回会话标识，请重试");
     }
-    showAlert("上传成功，正在进入会议页。", "success");
+    pendingNotice = {
+      sessionId,
+      message: "上传成功，已进入会议页。",
+      kind: "success",
+    };
     resetUpload();
     navigate(`#/session/${encodeURIComponent(sessionId)}`);
   } catch (error) {
@@ -475,6 +502,7 @@ async function loadSession(sessionId, options = {}) {
     syncPolling();
     if (!options.silent) {
       hideAlert();
+      showPendingNotice(sessionId);
     }
   } catch (error) {
     if (requestId !== state.sessionRequest || state.currentId !== sessionId) {
@@ -482,21 +510,15 @@ async function loadSession(sessionId, options = {}) {
     }
     stopPolling();
     if (error instanceof ApiError && error.status === 404) {
-      $("meeting-title").textContent = "会话不存在";
-      $("meeting-meta").textContent = "";
-      $("agent-grid").replaceChildren();
-      $("messages-list").replaceChildren();
-      $("votes-body").replaceChildren();
-      $("votes-table").hidden = true;
-      $("messages-empty").hidden = false;
-      $("messages-empty").textContent = "会话不存在，可能已被删除。";
-      $("votes-empty").hidden = false;
-      $("votes-empty").textContent = "暂无投票记录。";
-      $("document-content").textContent = "尚未加载文档。";
-      $("report-content").textContent = "尚未生成报告。";
-      showAlert("会话不存在，可能已被删除。", "error");
+      pendingNotice = {
+        sessionId: null,
+        message: "会话不存在，可能已被删除。",
+        kind: "error",
+      };
+      navigate("#/");
       return;
     }
+    clearPendingNotice(sessionId);
     const detail = error instanceof ApiError
       ? error.detail
       : "加载会议详情失败，请检查网络后重试。";
@@ -975,6 +997,7 @@ function route() {
   state.selectedRound = null;
   $("view-meeting").hidden = true;
   $("view-list").hidden = false;
+  showPendingNotice(null);
   loadSessions();
 }
 
