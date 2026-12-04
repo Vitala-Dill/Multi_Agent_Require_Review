@@ -100,7 +100,8 @@ def run_round1(document: str, on_message=None) -> list[dict]:
         prompt = ROUND1_TEMPLATE.format(
             document=document, history=format_history(messages)
         )
-        content = call_claude(AGENTS[key]["system"], prompt)
+        # 串行调用：后一位评审必须看到同一轮更早的全部发言。
+        content = call_agent(key, "round1", prompt)
         item = _opinion(key, 1, content)
         messages.append(item)
         if on_message:
@@ -118,7 +119,8 @@ def run_round2(
         prompt = ROUND2_TEMPLATE.format(
             document=document, opinions=format_history(history)
         )
-        content = call_claude(AGENTS[key]["system"], prompt)
+        # history 同时包含第一轮全部与本轮更早发言，调用后追加当前发言。
+        content = call_agent(key, "round2", prompt)
         item = _opinion(key, 2, content)
         history.append(item)
         new_messages.append(item)
