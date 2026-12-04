@@ -6,10 +6,10 @@ import threading
 import pytest
 import requests
 
-import database
-from agent import agent_service
-from agent.agent_service import VOTES_MARKER
-from api import routes
+from src import database
+from src.agent import agent_service
+from src.agent.agent_service import VOTES_MARKER
+from src.api import routes
 
 ROLE_ORDER = ["product", "architect", "tester", "ux"]
 ROLE_NAMES = {

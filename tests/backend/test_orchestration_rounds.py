@@ -2,7 +2,7 @@
 
 import pytest
 
-from agent import agent_service, prompts
+from src.agent import agent_service, prompts
 
 ROLE_ORDER = ["product", "architect", "tester", "ux"]
 ROLE_NAMES = {

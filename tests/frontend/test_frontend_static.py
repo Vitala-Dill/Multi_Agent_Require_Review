@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
+STATIC_DIR = Path(__file__).resolve().parents[2] / "static"
 
 
 def test_index_returns_200_and_chinese_title(client):

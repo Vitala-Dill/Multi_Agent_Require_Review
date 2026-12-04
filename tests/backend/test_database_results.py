@@ -2,7 +2,7 @@
 
 import pytest
 
-import database
+from src import database
 
 ROLE_ORDER = ("product", "architect", "tester", "ux")
 

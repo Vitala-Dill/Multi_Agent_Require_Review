@@ -1,7 +1,7 @@
 """接口层：会话列表、详情与 Markdown 导出。"""
 
-import database
-from reporting import build_export_markdown
+from src import database
+from src.reporting import build_export_markdown
 
 ROLE_ORDER = ["product", "architect", "tester", "ux"]
 ROLE_NAMES = {

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agent import agent_service, prompts
+from src.agent import agent_service, prompts
 
 ROLE_NAMES = {
     "product": "产品经理",

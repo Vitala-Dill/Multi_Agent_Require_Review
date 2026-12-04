@@ -2,7 +2,7 @@
 
 import copy
 
-import reporting
+from src import reporting
 
 
 def _votes() -> list[dict]:

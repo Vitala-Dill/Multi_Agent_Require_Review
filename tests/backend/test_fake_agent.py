@@ -94,6 +94,6 @@ def test_thread_safety():
 
 
 def test_fixture_patches_service(fake_agent):
-    from agent import agent_service
+    from src.agent import agent_service
 
     assert agent_service.call_agent is fake_agent

@@ -4,7 +4,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-import database
+from src import database
 
 
 def test_db_path_reads_env_each_call(tmp_path, monkeypatch):

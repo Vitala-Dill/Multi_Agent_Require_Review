@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-import database
+from src import database
 
 
 def _table_columns(db_path, table: str) -> set[str]:

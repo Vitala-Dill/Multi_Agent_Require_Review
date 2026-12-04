@@ -2,7 +2,7 @@
 
 import threading
 
-import database
+from src import database
 
 
 def test_concurrent_claim_only_one_wins(db):

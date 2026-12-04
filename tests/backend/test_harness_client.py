@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import requests
 
-import database
+from src import database
 
 
 def test_client_serves_docs(client):

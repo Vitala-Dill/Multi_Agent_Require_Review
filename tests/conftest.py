@@ -15,7 +15,7 @@ def isolated_db_path(tmp_path, monkeypatch):
 @pytest.fixture
 def db(isolated_db_path):
     """初始化临时库并返回其路径。"""
-    import database
+    from src import database
 
     database.init_db()
     return str(isolated_db_path)
@@ -24,7 +24,7 @@ def db(isolated_db_path):
 @pytest.fixture
 def fake_agent(monkeypatch):
     """把 agent.agent_service.call_agent 替换为可编程替身。"""
-    from agent import agent_service
+    from src.agent import agent_service
 
     from tests.fakes import FakeAgent
 
@@ -51,7 +51,7 @@ def client(db):
     """以上下文管理器启动 TestClient，触发 lifespan 中的 init_db()。"""
     from fastapi.testclient import TestClient
 
-    import main
+    from src import main
 
     with TestClient(main.app) as test_client:
         yield test_client

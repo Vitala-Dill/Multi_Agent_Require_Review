@@ -8,8 +8,8 @@ import os
 import pytest
 import requests
 
-import database
-from agent import agent_service
+from src import database
+from src.agent import agent_service
 
 ROLE_ORDER = ["product", "architect", "tester", "ux"]
 ROLE_NAMES = {

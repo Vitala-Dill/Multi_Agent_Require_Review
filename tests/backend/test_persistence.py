@@ -2,8 +2,8 @@
 
 from fastapi.testclient import TestClient
 
-import database
-import main
+from src import database
+from src import main
 
 ROLES = [
     ("product", "产品经理"),

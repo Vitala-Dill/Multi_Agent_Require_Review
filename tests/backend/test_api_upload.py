@@ -2,8 +2,8 @@
 
 import pytest
 
-import database
-from api.routes import max_doc_chars
+from src import database
+from src.api.routes import max_doc_chars
 
 DEFAULT_LIMIT = 30000
 TWO_MB = 2 * 1024 * 1024

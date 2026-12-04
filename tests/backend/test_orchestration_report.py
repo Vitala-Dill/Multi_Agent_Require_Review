@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from agent import agent_service
+from src.agent import agent_service
 
 REPORT_SECTIONS = ("评审概述", "主要风险清单", "优化建议清单", "投票汇总")
 VOTES_MARKER = "<!--VOTES_JSON-->"

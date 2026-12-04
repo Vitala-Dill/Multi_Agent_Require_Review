@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from agent import agent_service
+from src.agent import agent_service
 
 
 class FakeResponse:
@@ -43,7 +43,7 @@ def _capture_calls(monkeypatch):
 
 def test_call_claude_sends_both_auth_headers_and_logs_usage(monkeypatch, caplog):
     captured = _capture_calls(monkeypatch)
-    caplog.set_level(logging.INFO, logger="agent.agent_service")
+    caplog.set_level(logging.INFO, logger="src.agent.agent_service")
 
     assert agent_service.call_claude("系统", "用户") == "ok"
 
@@ -95,7 +95,7 @@ def test_call_claude_http_error_uses_model_wording(monkeypatch, caplog):
         "post",
         lambda *args, **kwargs: FakeResponse(status_code=500, text="boom"),
     )
-    caplog.set_level(logging.INFO, logger="agent.agent_service")
+    caplog.set_level(logging.INFO, logger="src.agent.agent_service")
 
     with pytest.raises(RuntimeError, match="模型 API 调用失败") as excinfo:
         agent_service.call_claude("系统", "用户")

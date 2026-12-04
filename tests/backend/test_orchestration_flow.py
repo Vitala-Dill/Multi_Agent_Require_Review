@@ -5,7 +5,7 @@ import json
 import pytest
 import requests
 
-from agent import agent_service
+from src.agent import agent_service
 
 ROLE_ORDER = ["product", "architect", "tester", "ux"]
 REPORT_SECTIONS = ("评审概述", "主要风险清单", "优化建议清单", "投票汇总")
@@ -336,7 +336,7 @@ def test_run_review_verdict_matches_votes(fake_agent):
 
 
 def test_run_review_does_not_access_database(fake_agent, monkeypatch):
-    import database
+    from src import database
 
     db_calls = []
 
