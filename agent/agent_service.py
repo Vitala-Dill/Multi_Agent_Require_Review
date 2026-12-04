@@ -272,7 +272,9 @@ def compute_verdict(votes: list[dict]) -> str:
     return "通过"
 
 
-def _append_verdict(report: str, verdict: str, votes: list[dict]) -> str:
+def append_conclusion(report: str, votes: list[dict], verdict: str) -> str:
+    """在报告末尾追加由程序计算的“评审最终结论”。"""
+    # 去掉模型可能自行输出的“最终结论：”行，结论只能由程序写入。
     lines = [
         line
         for line in report.splitlines()
@@ -287,9 +289,17 @@ def _append_verdict(report: str, verdict: str, votes: list[dict]) -> str:
         f"通过 {counts['通过']} 票，有条件通过 {counts['有条件通过']} 票，"
         f"不通过 {counts['不通过']} 票。"
     )
+    basis = (
+        "不通过票数达到 2 票即判为“不通过”；否则存在“有条件通过”票判为"
+        "“有条件通过”；否则判为“通过”。"
+    )
     return (
         f"{body}\n\n## 评审最终结论\n\n"
-        f"最终结论：{verdict}\n\n- 计票结果：{tally}"
+        f"最终结论：{verdict}\n\n"
+        f"- 计票结果：{tally}\n"
+        f"- 程序计算依据：{basis}\n"
+        "- 待确认事项：请需求方逐项确认上述问题与风险，明确责任人和完成时间。\n"
+        "- 下一步行动：修订需求后重新提交评审；高优先级风险未闭环前不得进入开发。"
     )
 
 
@@ -312,7 +322,7 @@ def run_moderator(
         report, votes = parse_moderator_output(raw)
 
     verdict = compute_verdict(votes)
-    return _append_verdict(report, verdict, votes), votes, verdict
+    return append_conclusion(report, votes, verdict), votes, verdict
 
 
 def run_review(document: str, rounds: int = 2, on_message=None) -> dict:
