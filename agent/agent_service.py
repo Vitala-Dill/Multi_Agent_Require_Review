@@ -338,14 +338,6 @@ def generate_report(document: str, messages: list[dict]) -> dict:
     }
 
 
-def run_moderator(
-    document: str, messages: list[dict]
-) -> tuple[str, list[dict], str]:
-    """兼容旧调用：复用 generate_report 的单次重试逻辑。"""
-    result = generate_report(document, messages)
-    return result["report"], result["votes"], result["verdict"]
-
-
 def run_review(document: str, rounds: int = 2, on_message=None) -> dict:
     """执行评审流程，返回消息、投票、报告与结论（不写数据库）。"""
     if rounds not in (1, MAX_DEBATE_ROUNDS):
@@ -355,12 +347,12 @@ def run_review(document: str, rounds: int = 2, on_message=None) -> dict:
     if rounds >= 2:
         messages.extend(run_round2(document, messages, on_message=on_message))
 
-    report, votes, verdict = run_moderator(document, messages)
+    result = generate_report(document, messages)
     return {
         "messages": messages,
-        "votes": votes,
-        "report": report,
-        "verdict": verdict,
+        "votes": result["votes"],
+        "report": result["report"],
+        "verdict": result["verdict"],
     }
 
 

@@ -133,3 +133,105 @@ def test_report_prompt_contains_all_messages(fake_agent):
     for item in messages:
         assert item["content"] in prompt
         assert item["agent_name"] in prompt
+
+
+# 任务 6：总流程与调用规模
+
+
+def _queue_round(fake_agent, stage: str, prefix: str) -> None:
+    for key in ROLE_ORDER:
+        fake_agent.queue(stage, key, f"{prefix}-{key}")
+
+
+def _prepare_rounds(fake_agent) -> None:
+    _queue_round(fake_agent, "round1", "第一轮")
+    _queue_round(fake_agent, "round2", "第二轮")
+
+
+def _prepare_flow(fake_agent) -> None:
+    _prepare_rounds(fake_agent)
+    fake_agent.set_default("report", _output())
+
+
+def test_run_review_standard_flow(fake_agent):
+    _prepare_flow(fake_agent)
+
+    result = agent_service.run_review("需求文档正文", rounds=2)
+
+    assert set(result) == {"messages", "votes", "report", "verdict"}
+    assert len(result["messages"]) == 8
+    assert [item["round"] for item in result["messages"]] == [1] * 4 + [2] * 4
+    assert [item["agent"] for item in result["messages"]] == ROLE_ORDER * 2
+    assert len(result["votes"]) == 4
+    assert result["verdict"] == "有条件通过"
+    for section in REPORT_SECTIONS:
+        assert f"## {section}" in result["report"]
+    assert "## 评审最终结论" in result["report"]
+    assert result["report"].count("## ") == 5
+
+
+def test_run_review_rounds_one_skips_debate(fake_agent):
+    _prepare_flow(fake_agent)
+
+    result = agent_service.run_review("需求文档正文", rounds=1)
+
+    assert len(result["messages"]) == 4
+    assert [item["round"] for item in result["messages"]] == [1] * 4
+    assert len(fake_agent.calls) == 5
+    assert [call[1] for call in fake_agent.calls] == ["round1"] * 4 + ["report"]
+
+
+def test_run_review_rounds_two_call_count_is_nine(fake_agent):
+    _prepare_flow(fake_agent)
+
+    agent_service.run_review("需求文档正文", rounds=2)
+
+    assert len(fake_agent.calls) == 9
+    assert [call[1] for call in fake_agent.calls] == (
+        ["round1"] * 4 + ["round2"] * 4 + ["report"]
+    )
+
+
+def test_run_review_report_retry_adds_call(fake_agent):
+    _prepare_rounds(fake_agent)
+    fake_agent.queue("report", "moderator", _report())
+    fake_agent.queue("report_retry", "moderator", _output())
+
+    result = agent_service.run_review("需求文档正文", rounds=2)
+
+    assert len(fake_agent.calls) == 10
+    assert [call[1] for call in fake_agent.calls[-2:]] == [
+        "report",
+        "report_retry",
+    ]
+    assert result["verdict"] == "有条件通过"
+
+
+@pytest.mark.parametrize("rounds", [0, 3])
+def test_run_review_invalid_rounds_raises(fake_agent, rounds):
+    with pytest.raises(ValueError):
+        agent_service.run_review("需求文档正文", rounds=rounds)
+
+    assert fake_agent.calls == []
+
+
+def test_run_review_failure_propagates_without_result(fake_agent):
+    _prepare_rounds(fake_agent)
+    fake_agent.queue("report", "moderator", _report())
+    fake_agent.queue("report_retry", "moderator", _report())
+
+    returned = None
+    with pytest.raises(RuntimeError):
+        returned = agent_service.run_review("需求文档正文", rounds=2)
+
+    assert returned is None
+    assert len(fake_agent.calls) == 10
+
+
+def test_run_review_verdict_matches_votes(fake_agent):
+    _prepare_flow(fake_agent)
+
+    result = agent_service.run_review("需求文档正文", rounds=2)
+
+    assert result["verdict"] == agent_service.compute_verdict(result["votes"])
+
