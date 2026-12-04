@@ -94,6 +94,18 @@ def _format_messages(messages: list[dict]) -> str:
     return "\n\n".join(blocks)
 
 
+def _derive_rounds(messages: list[dict]) -> int:
+    """轮数取发言中的最大 round；没有发言时为 0，避免空迭代异常。"""
+    return max((item.get("round") or 0 for item in messages), default=0)
+
+
+def _derive_roles(messages: list[dict]) -> str:
+    """参与角色按固定评审顺序从实际发言中推导；没有发言时返回“无”。"""
+    present = {item.get("agent") for item in messages}
+    names = [AGENTS[key]["name"] for key in REVIEWER_KEYS if key in present]
+    return "、".join(names) or "无"
+
+
 def build_export_markdown(
     session: dict, messages: list[dict], votes: list[dict]
 ) -> str:
@@ -105,7 +117,8 @@ def build_export_markdown(
     else:
         conclusion = f"**最终结论：{verdict_label}**\n\n无投票记录"
 
-    roles = "、".join(AGENTS[key]["name"] for key in REVIEWER_KEYS)
+    roles = _derive_roles(messages)
+    rounds = _derive_rounds(messages)
     meeting_info = "\n".join(
         [
             f"- 会话 ID：{session.get('id', '')}",
@@ -113,7 +126,7 @@ def build_export_markdown(
             f"- 创建时间：{session.get('created_at', '')}",
             f"- 结论：{verdict_label}",
             f"- 参与角色：{roles}",
-            f"- 轮数：{session.get('rounds', 2)}",
+            f"- 轮数：{rounds}",
         ]
     )
 

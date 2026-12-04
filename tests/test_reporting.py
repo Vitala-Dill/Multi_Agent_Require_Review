@@ -147,6 +147,12 @@ def _messages() -> list[dict]:
         },
         {
             "round": 2,
+            "agent": "tester",
+            "agent_name": "测试工程师",
+            "content": "第二轮测试意见",
+        },
+        {
+            "round": 2,
             "agent": "ux",
             "agent_name": "用户体验设计师",
             "content": "第二轮体验意见",
@@ -180,6 +186,52 @@ def test_build_export_markdown_includes_meeting_info():
     assert "- 结论：有条件通过" in text
     assert "- 参与角色：产品经理、系统架构师、测试工程师、用户体验设计师" in text
     assert "- 轮数：2" in text
+
+
+def test_build_export_markdown_derives_rounds_from_messages():
+    session = _session(rounds=99)
+
+    text = reporting.build_export_markdown(session, _messages(), _votes())
+
+    assert "- 轮数：2" in text
+    assert "- 轮数：99" not in text
+
+
+def test_build_export_markdown_derives_roles_from_messages():
+    messages = [
+        {
+            "round": 1,
+            "agent": "tester",
+            "agent_name": "测试工程师",
+            "content": "测试意见",
+        },
+        {
+            "round": 1,
+            "agent": "product",
+            "agent_name": "产品经理",
+            "content": "产品意见",
+        },
+        {
+            "round": 2,
+            "agent": "product",
+            "agent_name": "产品经理",
+            "content": "产品补充",
+        },
+    ]
+
+    text = reporting.build_export_markdown(_session(), messages, _votes())
+
+    roles_line = next(
+        line for line in text.splitlines() if line.startswith("- 参与角色：")
+    )
+    assert roles_line == "- 参与角色：产品经理、测试工程师"
+
+
+def test_build_export_markdown_empty_messages_has_safe_rounds_and_roles():
+    text = reporting.build_export_markdown(_session(), [], [])
+
+    assert "- 轮数：0" in text
+    assert "- 参与角色：无" in text
 
 
 def test_build_export_markdown_includes_vote_table():
