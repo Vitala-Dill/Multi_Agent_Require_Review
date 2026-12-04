@@ -3,8 +3,8 @@
 纯函数模块：不调用模型、不读写数据库、不修改传入对象。
 """
 
-from agent.agent_service import REVIEWER_KEYS, VOTE_OPTIONS, VOTES_MARKER
-from agent.prompts import AGENTS
+from src.agent.agent_service import REVIEWER_KEYS, VOTE_OPTIONS, VOTES_MARKER
+from src.agent.prompts import AGENTS
 
 
 def escape_cell(text) -> str:

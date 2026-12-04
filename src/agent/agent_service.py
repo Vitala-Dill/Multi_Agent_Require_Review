@@ -11,7 +11,7 @@ from contextlib import contextmanager
 import requests
 from dotenv import load_dotenv
 
-from database import finish_session, get_document, save_message, save_votes
+from src.database import finish_session, get_document, save_message, save_votes
 
 from .prompts import (
     AGENTS,

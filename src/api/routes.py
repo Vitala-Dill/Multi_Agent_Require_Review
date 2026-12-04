@@ -9,8 +9,8 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from agent.agent_service import run_review
-from database import (
+from src.agent.agent_service import run_review
+from src.database import (
     claim_session,
     clear_session_results,
     create_session,
@@ -22,7 +22,7 @@ from database import (
     mark_session_failed,
     save_review_result,
 )
-from reporting import build_export_markdown
+from src.reporting import build_export_markdown
 
 router = APIRouter(prefix="/api", tags=["review"])
 logger = logging.getLogger(__name__)
