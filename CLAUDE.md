@@ -55,7 +55,7 @@ RUN_REAL_E2E=1 python -m pytest tests/backend/test_e2e_deepseek.py -q
 - **Prompt 模板约束**：`src/agent/prompts.py` 中的模板通过 `str.format` 填充，仅允许占位符 `{document}`、`{history}`、`{opinions}`、`{discussion}`。模板正文中**不能出现其他花括号**，否则会抛 KeyError/ValueError。主席输出四段报告与 4 张票的投票 JSON（以 `<!--VOTES_JSON-->` 标记），JSON 字段说明只放在不参与格式化的 System Prompt 中；程序解析 JSON、计算结论并把“评审最终结论”追加为第五段。若后续轮次模板需要 JSON 示例，必须改用 `string.Template`（`$document` 等占位符）或双花括号转义。
 - **角色定义单一来源**：所有 Agent 的 system prompt 和轮次模板都在 `src/agent/prompts.py` 的 `AGENTS` 字典中；`agent_service.py` 的 `REVIEWER_KEYS`/`MODERATOR_KEY` 决定执行顺序。新增评审角色需同时改这两处。当前已包含 `ux`（用户体验设计师）角色；主席负责汇总、模拟四位专家投票并输出报告。
 - **上传限制**（`src/api/routes.py`）：仅 `.md`/`.markdown`/`.txt`，UTF-8 编码，≤2MB，非空，正文 ≤`max_doc_chars()`；`MAX_DOC_CHARS` 每次请求读取，默认 30000，空串/非整数/≤0 回退默认值，超限返回 400。
-- **前端是原生静态页面**：`static/index.html` + `static/styles.css` + `static/app.js`，无构建、无第三方依赖；`src/main.py` 挂载 `/static` 并在 `/` 返回页面。页面包含会话列表、拖拽/点击上传、会议页（5 个智能体、轮次发言、四行投票汇总、结论、最终报告）与 Markdown 导出。评审为同步请求：按钮 loading 并禁用，显示已用时，20 分钟无响应时前端提示超时；`running` 状态每 5 秒自动刷新详情，完成后停止；成功刷新详情，409/502 直接展示后端中文 `detail`；动态内容统一用 `textContent` 写入。
+- **前端是原生静态三页**：工作台 `static/index.html`、会议页 `static/meeting.html`、报告页 `static/report.html`，共用 `static/styles.css` 与 `static/app.js`，无构建、无第三方依赖；`src/main.py` 挂载 `/static` 并提供 `/`、`/meeting.html`、`/report.html` 页面路由。UI 采用 `docs/design/ui` 的浅色橘调评审控制台原型。工作台包含最近一次评审摘要、会话列表/状态筛选与拖拽/点击上传；会议页包含会议议程、参会角色、需求正文、轮次发言、投票汇总与报告预览；报告页按四段报告与程序追加的最终结论渲染，支持打印与 Markdown 导出。评审为同步请求：按钮 loading 并禁用，显示已用时，20 分钟无响应时前端提示超时；`running` 状态每 5 秒自动刷新详情，完成后停止；成功刷新详情，409/502 直接展示后端中文 `detail`；动态内容与 Markdown 正文统一用 `textContent`/DOM 节点写入，不使用 HTML 注入。
 
 ## 数据层（src/database.py）
 

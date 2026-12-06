@@ -3,181 +3,189 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>多智能体需求评审系统</title>
+  <title>需求评审会 · 多智能体需求评审</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
-<body>
-  <header class="site-header">
-    <div class="shell header-inner">
-      <div>
-        <a class="brand" href="#/">多智能体需求评审系统</a>
-        <p class="tagline">四位专家依次陈述并交叉辩论，评审主席汇总问题、模拟投票并生成报告。</p>
+<body data-page="home">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="/" aria-label="需求评审会首页">
+        <span class="brand-seal" aria-hidden="true">评</span>
+        <span class="brand-text">
+          <strong>需求评审会</strong>
+          <small>多智能体需求评审</small>
+        </span>
+      </a>
+      <nav class="topnav" aria-label="主导航">
+        <a class="active" href="/">工作台</a>
+        <a href="#ledger">评审记录</a>
+        <a href="#flow">评审流程</a>
+      </nav>
+      <div class="topbar-actions">
+        <a class="btn btn-primary btn-sm" href="#upload">创建评审</a>
       </div>
-      <span class="header-chip">上传 → 评审 → 结论 → 导出</span>
     </div>
   </header>
 
-  <main class="shell main">
-    <div id="alert" class="alert" role="status" aria-live="polite" hidden></div>
-
-    <section id="view-list" class="view" aria-labelledby="list-title">
-      <div class="hero">
-        <div>
-          <p class="eyebrow">需求评审工作台</p>
-          <h1 id="list-title">把需求文档变成一场可追溯的评审会</h1>
-          <p class="hero-copy">上传文档后，产品经理、系统架构师、测试工程师与用户体验设计师将依次发言并辩论，主席汇总风险、模拟四位专家投票，输出带最终结论的 Markdown 报告。</p>
-        </div>
-        <div class="hero-points" aria-label="系统能力">
-          <span>固定角色顺序</span>
-          <span>4 张模拟票</span>
-          <span>程序计算结论</span>
-          <span>可导出 Markdown</span>
-        </div>
+  <main id="main" class="shell home">
+    <section class="home-hero">
+      <div>
+        <p class="kicker">需求评审工作台 · 多智能体协作</p>
+        <h1>
+          <span class="line">开发之前，</span>
+          <span class="line">先让需求过四道关。</span>
+        </h1>
+        <p class="hero-lede">
+          上传需求文档，产品经理、系统架构师、测试工程师与用户体验设计师依次陈述、交叉辩论；主席汇总问题并模拟投票，程序按固定规则给出最终结论。
+        </p>
+        <ol class="flow-line" aria-label="评审流程">
+          <li>
+            <span class="flow-num">01</span>
+            <span class="flow-name">上传文档</span>
+            <span class="flow-note">Markdown 或纯文本</span>
+          </li>
+          <li>
+            <span class="flow-num">02</span>
+            <span class="flow-name">依次陈述</span>
+            <span class="flow-note">四位评审固定顺序</span>
+          </li>
+          <li>
+            <span class="flow-num">03</span>
+            <span class="flow-name">交叉辩论</span>
+            <span class="flow-note">暴露真实分歧</span>
+          </li>
+          <li>
+            <span class="flow-num">04</span>
+            <span class="flow-name">模拟投票</span>
+            <span class="flow-note">主席生成四张票</span>
+          </li>
+          <li>
+            <span class="flow-num">05</span>
+            <span class="flow-name">程序定论</span>
+            <span class="flow-note">规则计算并导出</span>
+          </li>
+        </ol>
       </div>
 
-      <div class="overview-grid">
-        <section class="card upload-card" aria-labelledby="upload-title">
-          <h2 id="upload-title">上传需求文档</h2>
-          <p class="muted">支持 .md / .markdown / .txt，UTF-8 编码，文件不超过 2MB，正文不超过 30000 字符。</p>
-          <div id="upload-zone" class="upload-zone" tabindex="0" role="button" aria-label="选择或拖拽上传需求文档">
-            <span class="upload-icon" aria-hidden="true">＋</span>
-            <strong>拖拽文件到此处，或点击选择</strong>
-            <span class="muted">最大 2MB · 最多 30000 字符</span>
-            <input id="file-input" type="file" accept=".md,.markdown,.txt" hidden />
-          </div>
-          <p id="file-name" class="file-name" hidden></p>
-          <button id="upload-button" class="button primary full" type="button" disabled>上传文档</button>
-          <p class="hint">上传成功后进入会议页，可选择 1 或 2 轮后开始评审。</p>
-        </section>
-
-        <section class="card sessions-card" aria-labelledby="sessions-title">
-          <div class="card-head">
-            <div>
-              <h2 id="sessions-title">评审记录</h2>
-              <p class="muted">点击“查看”进入会议详情。</p>
-            </div>
-            <button id="refresh-sessions" class="button ghost" type="button">刷新列表</button>
-          </div>
-          <p id="sessions-loading" class="empty">正在加载评审记录…</p>
-          <p id="sessions-empty" class="empty" hidden>暂无评审记录，请先上传需求文档。</p>
-          <div class="table-wrap">
-            <table id="sessions-table" class="data-table" hidden>
-              <thead>
-                <tr>
-                  <th>标题</th>
-                  <th>文件</th>
-                  <th>状态</th>
-                  <th>结论</th>
-                  <th>创建时间</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody id="sessions-body"></tbody>
-            </table>
-          </div>
-        </section>
-      </div>
+      <aside id="last-record" class="last-record" aria-label="最近一次评审"></aside>
     </section>
 
-    <section id="view-meeting" class="view" aria-labelledby="meeting-title" hidden>
-      <section class="card meeting-head">
-        <div class="meeting-head-main">
-          <button id="back-button" class="button ghost" type="button">← 返回列表</button>
+    <section class="home-grid">
+      <section id="upload" class="panel" aria-labelledby="upload-title">
+        <div class="panel-head">
           <div>
-            <p class="eyebrow">评审会议</p>
-            <h1 id="meeting-title">正在加载…</h1>
-            <p id="meeting-meta" class="muted"></p>
+            <h2 id="upload-title">上传需求文档</h2>
+            <p>支持 .md / .markdown / .txt，UTF-8 编码，文件不超过 2MB，正文不超过 30000 字符。</p>
           </div>
         </div>
-        <div class="meeting-actions">
-          <div id="meeting-status" class="status-row" aria-live="polite"></div>
-          <label class="rounds-label" for="rounds-select">评审轮数
-            <select id="rounds-select">
-              <option value="2" selected>2 轮（陈述 + 辩论）</option>
-              <option value="1">1 轮（仅陈述）</option>
-            </select>
-          </label>
-          <button id="start-button" class="button primary" type="button" disabled>开始评审</button>
-          <button id="refresh-session" class="button ghost" type="button">刷新状态</button>
-          <a id="export-button" class="button secondary disabled" href="#" download aria-disabled="true">导出 Markdown</a>
+
+        <div id="upload-zone" class="dropzone" tabindex="0" role="button" aria-label="拖拽或选择需求文档">
+          <span class="dropzone-icon" aria-hidden="true">＋</span>
+          <strong>拖入文件，或点击选择</strong>
+          <span>最大 2MB · 正文最多 30000 字符</span>
+          <input id="file-input" type="file" accept=".md,.markdown,.txt" hidden />
         </div>
+
+        <div id="file-row" class="file-row" hidden>
+          <span class="file-icon" aria-hidden="true">MD</span>
+          <div class="file-name">
+            <span id="file-name"></span>
+            <span id="file-size" class="file-size"></span>
+          </div>
+          <button id="file-clear" class="btn btn-quiet btn-sm" type="button">移除</button>
+        </div>
+
+        <div class="upload-actions">
+          <button id="upload-submit" class="btn btn-primary btn-block" type="button" disabled>创建评审会话</button>
+        </div>
+        <p class="fineprint">上传成功后进入会议页，可选择 1 轮或 2 轮后开始评审。</p>
       </section>
 
-      <section class="card" aria-labelledby="stage-title">
-        <div class="card-head">
-          <h2 id="stage-title">会议进度</h2>
-          <span id="stage-note" class="muted"></span>
+      <section id="flow" class="panel" aria-labelledby="flow-title">
+        <div class="panel-head">
+          <div>
+            <h2 id="flow-title">评审怎么发生</h2>
+            <p>固定顺序，两次交锋，一次汇总。</p>
+          </div>
         </div>
-        <ol id="stage-list" class="stage-list">
-          <li data-stage="upload"><span>1</span><strong>上传文档</strong></li>
-          <li data-stage="statements"><span>2</span><strong>依次陈述</strong></li>
-          <li data-stage="debate"><span>3</span><strong>交叉辩论</strong></li>
-          <li data-stage="votes"><span>4</span><strong>主席汇总与投票</strong></li>
-          <li data-stage="report"><span>5</span><strong>输出报告</strong></li>
+        <ol class="rule-list">
+          <li>
+            <span class="rule-num">01</span>
+            <div>
+              <strong>依次陈述</strong>
+              <p>产品经理、系统架构师、测试工程师、用户体验设计师按固定顺序发言，每位都能看到此前全部意见。</p>
+            </div>
+          </li>
+          <li>
+            <span class="rule-num">02</span>
+            <div>
+              <strong>交叉辩论</strong>
+              <p>第二轮要求指出认同、分歧与他人遗漏的问题，避免四份意见简单拼接。</p>
+            </div>
+          </li>
+          <li>
+            <span class="rule-num">03</span>
+            <div>
+              <strong>主席汇总</strong>
+              <p>主席读取全部发言，汇总风险与建议，并依据每位专家的实际立场模拟一张投票。</p>
+            </div>
+          </li>
+          <li>
+            <span class="rule-num">04</span>
+            <div>
+              <strong>程序定论</strong>
+              <p>程序校验四张票，按固定规则计算结论并追加到报告；模型不得改写票数或结论。</p>
+            </div>
+          </li>
         </ol>
+        <blockquote class="rule-quote">
+          投票不是装饰。四张票的分布，决定最终结论。
+          <small>评审规则 · 不通过票 ≥ 2 判为不通过</small>
+        </blockquote>
       </section>
+    </section>
 
-      <section class="card" aria-labelledby="document-title">
-        <div class="card-head">
-          <h2 id="document-title">需求文档</h2>
-          <span class="muted">上传原文，仅以文本展示</span>
+    <section id="ledger" class="ledger" aria-labelledby="ledger-title">
+      <div class="ledger-head">
+        <div>
+          <p class="kicker">评审记录</p>
+          <h2 id="ledger-title">会议台账</h2>
         </div>
-        <details class="document-details">
-          <summary>展开需求正文</summary>
-          <pre id="document-content" class="report document-report">尚未加载文档。</pre>
-        </details>
-      </section>
-
-      <section class="card" aria-labelledby="agents-title">
-        <h2 id="agents-title">评审角色</h2>
-        <div id="agent-grid" class="agent-grid"></div>
-      </section>
-
-      <section class="card" aria-labelledby="messages-title">
-        <div class="card-head">
-          <h2 id="messages-title">轮次发言</h2>
-          <div id="round-tabs" class="tabs" role="tablist" aria-label="轮次切换"></div>
+        <div class="filters" role="group" aria-label="按状态筛选">
+          <button class="filter is-active" type="button" data-filter="all" aria-pressed="true">全部</button>
+          <button class="filter" type="button" data-filter="done" aria-pressed="false">已完成</button>
+          <button class="filter" type="button" data-filter="running" aria-pressed="false">进行中</button>
+          <button class="filter" type="button" data-filter="failed" aria-pressed="false">失败</button>
+          <button id="ledger-refresh" class="filter" type="button" aria-label="刷新评审记录">刷新</button>
         </div>
-        <p id="messages-empty" class="empty" hidden>评审完成后展示各轮完整发言。</p>
-        <div id="messages-list" class="messages"></div>
-      </section>
+      </div>
 
-      <section class="card" aria-labelledby="votes-title">
-        <div class="card-head">
-          <h2 id="votes-title">模拟投票</h2>
-          <span id="vote-counts" class="muted"></span>
-        </div>
-        <p id="votes-empty" class="empty" hidden>暂无投票记录。</p>
-        <div class="table-wrap">
-          <table id="votes-table" class="data-table votes-table" hidden>
-            <thead>
-              <tr><th>专家</th><th>投票</th><th>理由</th></tr>
-            </thead>
-            <tbody id="votes-body"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section id="conclusion-card" class="card conclusion-card" aria-labelledby="conclusion-title">
-        <h2 id="conclusion-title">评审结论</h2>
-        <div id="conclusion-banner" class="verdict-banner none">尚未生成结论</div>
-        <p id="conclusion-note" class="muted">评审完成后由程序根据 4 张票计算。</p>
-      </section>
-
-      <section class="card" aria-labelledby="report-title">
-        <div class="card-head">
-          <h2 id="report-title">最终报告</h2>
-          <span class="muted">报告已移除投票 JSON，并追加程序计算的最终结论。</span>
-        </div>
-        <pre id="report-content" class="report">尚未生成报告。</pre>
-      </section>
+      <table class="ledger-table">
+        <thead>
+          <tr>
+            <th scope="col">标题</th>
+            <th scope="col">文件</th>
+            <th scope="col">状态</th>
+            <th scope="col">结论</th>
+            <th scope="col">创建时间</th>
+          </tr>
+        </thead>
+        <tbody id="ledger-body"></tbody>
+      </table>
     </section>
   </main>
 
   <footer class="site-footer">
-    <div class="shell">本系统为本地单用户评审工具，模型输出仅供评审参考。</div>
+    <div class="shell footer-inner">
+      <span>需求评审会 · 多智能体需求评审系统</span>
+      <span>四位评审依次陈述并辩论，主席模拟投票，结论由程序计算</span>
+    </div>
   </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/static/app.js" defer></script>
 </body>

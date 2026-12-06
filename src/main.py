@@ -58,9 +58,28 @@ async def handle_validation_error(_request: Request, exc: RequestValidationError
     return JSONResponse(status_code=400, content={"detail": detail})
 
 
+def _serve_page(name: str):
+    page_file = STATIC_DIR / name
+    if page_file.exists():
+        return FileResponse(page_file)
+    return JSONResponse(status_code=404, content={"detail": "页面不存在"})
+
+
 @app.get("/", include_in_schema=False)
 def index():
-    index_file = STATIC_DIR / "index.html"
-    if index_file.exists():
-        return FileResponse(index_file)
-    return {"message": "前端页面尚未构建", "docs": "/docs"}
+    return _serve_page("index.html")
+
+
+@app.get("/index.html", include_in_schema=False)
+def index_page():
+    return _serve_page("index.html")
+
+
+@app.get("/meeting.html", include_in_schema=False)
+def meeting_page():
+    return _serve_page("meeting.html")
+
+
+@app.get("/report.html", include_in_schema=False)
+def report_page():
+    return _serve_page("report.html")
