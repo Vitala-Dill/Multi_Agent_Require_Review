@@ -5,35 +5,35 @@ window.REVIEW_DATA = {
       name: "产品经理",
       short: "产",
       duty: "需求完整性与价值",
-      color: "#C24E0E",
+      color: "#D14300",
       summary: "建议收敛首发范围，家庭共享后置。"
     },
     architect: {
       name: "系统架构师",
       short: "架",
       duty: "技术可行性与风险",
-      color: "#3D5A8A",
+      color: "#2F5FA8",
       summary: "协议兼容矩阵与离线策略需补齐。"
     },
     tester: {
       name: "测试工程师",
       short: "测",
       duty: "可测试性与场景覆盖",
-      color: "#1F6E63",
+      color: "#1F7A5C",
       summary: "验收标准缺少异常场景，暂无法测试。"
     },
     ux: {
       name: "用户体验设计师",
       short: "验",
       duty: "交互与可用性",
-      color: "#8A4A70",
+      color: "#8B4A6B",
       summary: "主路径成立，异常态与无障碍需补。"
     },
     moderator: {
       name: "评审主席",
       short: "主",
       duty: "汇总、模拟投票与报告",
-      color: "#2A2119",
+      color: "#191713",
       summary: "汇总 5 项风险，形成 4 张模拟票。"
     }
   },

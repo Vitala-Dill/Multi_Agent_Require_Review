@@ -105,10 +105,31 @@
       ["reject", "不通过", c.reject]
     ].forEach(([tone, label, count]) => {
       const li = el("li", `tally-${tone}`);
-      li.append(el("i"), document.createTextNode(`${label} ${count} 票`));
+      li.append(el("i"));
+      li.append(el("span", "tally-label", label));
+      li.append(el("b", "tally-count", count));
+      li.append(el("span", "tally-unit", "票"));
       list.append(li);
     });
     return list;
+  }
+
+  function voteBar(votes, className) {
+    const c = tally(votes);
+    const total = c.pass + c.conditional + c.reject || 1;
+    const bar = el("div", `vote-bar${className ? " " + className : ""}`);
+    bar.setAttribute("aria-hidden", "true");
+    [
+      ["pass", c.pass],
+      ["conditional", c.conditional],
+      ["reject", c.reject]
+    ].forEach(([tone, count]) => {
+      if (!count) return;
+      const seg = el("span", `vote-bar-seg tone-${tone}`);
+      seg.style.setProperty("--w", `${(count / total) * 100}%`);
+      bar.append(seg);
+    });
+    return bar;
   }
 
   function avatar(agent, cls) {
@@ -313,6 +334,7 @@
     host.append(head);
     host.append(el("h2", "", session.title));
     host.append(el("p", "record-meta", `${session.rounds} 轮评审 · ${session.votes.length} 张模拟票 · ${session.duration}`));
+    host.append(voteBar(session.votes, "record-bar"));
 
     const verdict = el("div", "record-verdict");
     verdict.append(stamp(session.verdict, "stamp-sm"));
@@ -733,6 +755,7 @@
       )
     );
     copy.append(tallyLine(session.votes, "verdict-tally"));
+    copy.append(voteBar(session.votes, "verdict-bar"));
     sec.append(copy, stamp(session.verdict, "stamp-lg"));
     return sec;
   }
@@ -798,6 +821,7 @@
   function renderMessage(message, order) {
     const entry = el("article", "entry");
     const agent = AGENTS[message.agent];
+    entry.style.setProperty("--agent-color", agent.color);
     const avatarWrap = el("div", "entry-avatar");
     avatarWrap.append(avatar(agent));
     entry.append(avatarWrap);
