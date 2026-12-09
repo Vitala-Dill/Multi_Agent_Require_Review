@@ -52,6 +52,12 @@ def test_static_assets_return_200_with_expected_mime(client):
     }
 
 
+def test_ui_responses_disable_cache(client):
+    for path in ("/", "/meeting.html", "/report.html", "/static/app.js"):
+        response = client.get(path)
+        assert response.headers.get("cache-control") == "no-store"
+
+
 def test_pages_have_no_inline_event_handlers(client):
     for path in ("/", "/meeting.html", "/report.html"):
         text = client.get(path).text
@@ -81,6 +87,26 @@ def test_app_js_uses_real_api_endpoints():
         assert endpoint in source
     assert "FormData" in source
     assert "window.REVIEW_DATA" not in source
+
+
+def test_app_js_uses_streaming_review():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    for marker in (
+        "/stream",
+        "text/event-stream",
+        "getReader",
+        "TextDecoder",
+        "agent_start",
+        '"delta"',
+        '"message"',
+        '"report_delta"',
+        '"report_reset"',
+        "live-phase",
+        "live-report",
+    ):
+        assert marker in source
+    assert "正在阅读全部发言" in source
+    assert "投票 JSON 暂不展示" in source
 
 
 def test_round_tabs_use_chinese_ordinals():

@@ -976,6 +976,9 @@
     votes: [],
     selectedRound: null,
     submitting: false,
+    streaming: false,
+    streamController: null,
+    live: null,
     startedAt: 0,
     timer: null,
     poll: null,
@@ -1089,6 +1092,14 @@
       return;
     }
 
+    if (meetingState.streaming) {
+      const live = el("button", "btn btn-ghost", "实时输出中");
+      live.type = "button";
+      live.disabled = true;
+      host.append(live);
+      return;
+    }
+
     if (meetingState.submitting || session.status === "running") {
       const refresh = el("button", "btn btn-ghost", "刷新状态");
       refresh.type = "button";
@@ -1131,6 +1142,20 @@
     const status = session.status;
 
     if (status === "done") return "done";
+
+    if (meetingState.streaming && meetingState.live) {
+      const phase = meetingState.live.phase;
+      if (index === 0) return "done";
+      if (index === 1) return phase === "round1" ? "active" : "done";
+      if (index === 2) {
+        if (expected === 1) return phase === "round1" ? "pending" : "done";
+        if (phase === "round2") return "active";
+        return phase === "report" ? "done" : "pending";
+      }
+      if (index === 3) return phase === "report" ? "active" : "pending";
+      return "pending";
+    }
+
     if (status === "pending") {
       if (index === 0) return "done";
       if (index === 1) return "active";
@@ -1238,7 +1263,11 @@
       main.append(renderRunningPanel());
       main.append(renderDesk());
       main.append(renderDocumentSection());
-      main.append(renderSkeletonTranscript());
+      if (meetingState.live || meetingState.streaming) {
+        main.append(renderLiveTranscriptSection());
+      } else {
+        main.append(renderSkeletonTranscript());
+      }
     } else {
       main.append(renderStatePanel());
       main.append(renderDesk());
@@ -1516,17 +1545,27 @@
   function renderRunningPanel() {
     const panel = el("section", "state-panel");
     panel.append(el("p", "kicker", "评审进行中"));
-    panel.append(el("h2", "", "四位评审正在依次陈述"));
+    const phase = meetingState.live ? meetingState.live.phase : null;
+    const title =
+      phase === "report"
+        ? "主席正在汇总与投票"
+        : phase === "round2"
+          ? "第二轮交叉辩论进行中"
+          : "四位评审正在依次陈述";
+    panel.append(el("h2", "", title));
 
     const session = meetingState.session;
     const elapsedNote = meetingState.startedAt
       ? `已用时 ${formatElapsed(Date.now() - meetingState.startedAt)}。`
       : "";
+    const refreshNote = meetingState.streaming
+      ? "页面正在实时接收评审输出。"
+      : "页面会每 5 秒自动刷新状态。";
     panel.append(
       el(
         "p",
         "",
-        `${elapsedNote}发言完成后，主席将汇总问题、模拟四位专家投票并输出报告。页面会每 5 秒自动刷新状态。`
+        `${elapsedNote}发言完成后，主席将汇总问题、模拟四位专家投票并输出报告。${refreshNote}`
       )
     );
 
@@ -1608,6 +1647,315 @@
     return sec;
   }
 
+  /* ---------- 流式评审 ---------- */
+
+  function newLiveState() {
+    return {
+      phase: "round1",
+      entries: [],
+      activeIndex: -1,
+      listEl: null,
+      phaseEl: null,
+      reportText: "",
+      reportEl: null,
+    };
+  }
+
+  function isNearBottom() {
+    return (
+      window.innerHeight + window.scrollY >=
+      document.documentElement.scrollHeight - 260
+    );
+  }
+
+  let liveScrollScheduled = false;
+
+  function scheduleLiveScroll(force) {
+    if (!meetingState.streaming) return;
+    if (!force && !isNearBottom()) return;
+    if (liveScrollScheduled) return;
+    liveScrollScheduled = true;
+    window.requestAnimationFrame(() => {
+      liveScrollScheduled = false;
+      window.scrollTo({
+        top: document.documentElement.scrollHeight,
+        behavior: "auto",
+      });
+    });
+  }
+
+  function appendLiveCursor(host) {
+    const cursor = el("span", "live-cursor", "▌");
+    let last = host.lastElementChild;
+    if (
+      last &&
+      (last.tagName === "UL" || last.tagName === "OL") &&
+      last.lastElementChild
+    ) {
+      last = last.lastElementChild;
+    }
+    if (last && last.tagName !== "TABLE") {
+      last.append(cursor);
+    } else {
+      host.append(cursor);
+    }
+  }
+
+  function paintLiveBody(entry) {
+    if (!entry.textEl) return;
+    const text = entry.text || "";
+    entry.textEl.replaceChildren();
+    if (!text) {
+      entry.textEl.append(el("span", "live-cursor", "▌"));
+      return;
+    }
+    renderMarkdown(entry.textEl, text);
+    appendLiveCursor(entry.textEl);
+  }
+
+  function paintLiveReport(live) {
+    if (!live || !live.reportEl) return;
+    const host = live.reportEl;
+    const text = live.reportText || "";
+    host.replaceChildren();
+    if (!text) {
+      const dots = el("span", "live-dots");
+      dots.append(el("i"), el("i"), el("i"));
+      host.append(
+        dots,
+        document.createTextNode("主席正在汇总风险、建议与投票，请稍候…")
+      );
+      return;
+    }
+    renderMarkdown(host, text);
+    appendLiveCursor(host);
+  }
+
+  function renderLiveEntry(entry, index) {
+    const agent = AGENTS[entry.agent] || {
+      name: entry.agentName || entry.agent,
+      short: "评",
+      duty: "",
+      color: "#191713",
+    };
+    const article = el("article", "entry");
+    article.style.setProperty("--agent-color", agent.color);
+    article.style.setProperty("--i", index);
+
+    const avatarWrap = el("div", "entry-avatar");
+    avatarWrap.append(avatar(agent));
+    article.append(avatarWrap);
+
+    const body = el("div", "entry-body");
+    const head = el("div", "entry-head");
+    head.append(el("span", "entry-name", entry.agentName || agent.name));
+    head.append(el("span", "entry-duty", agent.duty));
+    head.append(
+      el(
+        "span",
+        "entry-order",
+        entry.complete ? `第 ${entry.round} 轮 · 已完成` : `第 ${entry.round} 轮 · 输出中`
+      )
+    );
+    body.append(head);
+
+    const speech = el("div", "speech live-speech");
+    entry.node = article;
+    entry.body = speech;
+    entry.textEl = null;
+    if (entry.complete) {
+      renderMarkdown(speech, entry.content || entry.text || "（无内容）");
+    } else {
+      speech.classList.add("is-streaming");
+      const liveBody = el("div", "live-body");
+      speech.append(liveBody);
+      entry.textEl = liveBody;
+      paintLiveBody(entry);
+    }
+    body.append(speech);
+    article.append(body);
+    return article;
+  }
+
+  function renderLiveTranscriptSection() {
+    const live = meetingState.live || newLiveState();
+    const sec = section("轮次发言", "评审进行中，模型输出会实时出现在这里。");
+
+    const phase = el("div", "live-phase");
+    phase.append(el("span", "live-dot"));
+    const label =
+      live.phase === "report"
+        ? "主席汇总与投票"
+        : live.phase === "round2"
+          ? "第二轮 · 交叉辩论"
+          : "第一轮 · 依次陈述";
+    phase.append(el("strong", "", label));
+    phase.append(
+      el(
+        "span",
+        "live-phase-note",
+        live.phase === "report"
+          ? "正在阅读全部发言，生成报告与四张模拟票…"
+          : "按固定角色顺序实时输出"
+      )
+    );
+    sec.append(phase);
+    live.phaseEl = phase;
+
+    const list = el("div", "transcript live-transcript");
+    live.listEl = list;
+    if (!live.entries.length) {
+      list.append(el("p", "muted", "等待第一位评审发言…"));
+    } else {
+      live.entries.forEach((entry, index) =>
+        list.append(renderLiveEntry(entry, index))
+      );
+    }
+    sec.append(list);
+
+    if (live.phase === "report") {
+      const card = el("div", "live-report");
+      card.append(el("h3", "", "评审报告（生成中）"));
+      card.append(
+        el(
+          "p",
+          "live-report-note",
+          "四段报告实时生成；投票 JSON 暂不展示，完成后显示四张模拟票与最终结论。"
+        )
+      );
+      const body = el("div", "report-body live-report-body is-streaming");
+      live.reportEl = body;
+      card.append(body);
+      sec.append(card);
+      paintLiveReport(live);
+    }
+
+    return sec;
+  }
+
+  function liveAgentStart(data) {
+    const live = meetingState.live;
+    if (!live) return;
+    const round = Number(data.round) || (data.stage === "round2" ? 2 : 1);
+    const index = live.entries.findIndex(
+      (entry) => entry.agent === data.agent && entry.round === round
+    );
+    if (index !== -1) {
+      live.activeIndex = index;
+      return;
+    }
+    const stick = isNearBottom();
+    live.entries.push({
+      agent: data.agent,
+      agentName: data.agent_name || (AGENTS[data.agent] || {}).name || data.agent,
+      round,
+      stage: data.stage || (round === 2 ? "round2" : "round1"),
+      text: "",
+      content: "",
+      complete: false,
+    });
+    live.activeIndex = live.entries.length - 1;
+    live.phase = round === 2 ? "round2" : "round1";
+    renderMeeting();
+    scheduleLiveScroll(stick);
+  }
+
+  function liveDelta(data) {
+    const live = meetingState.live;
+    if (!live) return;
+    const round = Number(data.round) || 1;
+    let entry = live.entries.find(
+      (item) =>
+        item.agent === data.agent && item.round === round && !item.complete
+    );
+    if (!entry) {
+      liveAgentStart({
+        ...data,
+        round,
+        stage: data.stage || (round === 2 ? "round2" : "round1"),
+      });
+      entry = live.entries[live.activeIndex];
+      if (!entry) return;
+    }
+    const stick = isNearBottom();
+    entry.text += data.text || "";
+    paintLiveBody(entry);
+    scheduleLiveScroll(stick);
+  }
+
+  function liveMessage(data) {
+    const live = meetingState.live;
+    if (!live) return;
+    const stick = isNearBottom();
+    const round = Number(data.round) || 1;
+    const content = data.content || "";
+    let entry = live.entries.find(
+      (item) => item.agent === data.agent && item.round === round
+    );
+    if (!entry) {
+      entry = {
+        agent: data.agent,
+        agentName:
+          data.agent_name || (AGENTS[data.agent] || {}).name || data.agent,
+        round,
+        stage: round === 2 ? "round2" : "round1",
+        text: content,
+        content,
+        complete: true,
+      };
+      live.entries.push(entry);
+    } else {
+      entry.text = content || entry.text;
+      entry.content = content || entry.text;
+      entry.complete = true;
+    }
+    if (round === 2) live.phase = "round2";
+
+    const item = {
+      round,
+      agent: data.agent,
+      agent_name:
+        data.agent_name || (AGENTS[data.agent] || {}).name || data.agent,
+      content,
+    };
+    if (
+      !meetingState.messages.some(
+        (message) =>
+          Number(message.round) === round && message.agent === data.agent
+      )
+    ) {
+      meetingState.messages.push(item);
+    }
+    renderMeeting();
+    scheduleLiveScroll(stick);
+  }
+
+  function livePhase(data) {
+    const live = meetingState.live;
+    if (!live) return;
+    if (data.phase !== "report") return;
+    const stick = isNearBottom();
+    live.phase = "report";
+    renderMeeting();
+    scheduleLiveScroll(stick);
+  }
+
+  function liveReportReset() {
+    const live = meetingState.live;
+    if (!live) return;
+    live.reportText = "";
+    paintLiveReport(live);
+  }
+
+  function liveReportDelta(data) {
+    const live = meetingState.live;
+    if (!live) return;
+    const stick = isNearBottom();
+    live.reportText += (data && data.text) || "";
+    paintLiveReport(live);
+    scheduleLiveScroll(stick);
+  }
+
   function renderMeetingError(title, message, canRetry) {
     const host = $("#meeting-content");
     if (!host) return;
@@ -1684,6 +2032,119 @@
     }
   }
 
+  function handleSseBlock(block) {
+    let event = "message";
+    const dataLines = [];
+    for (const rawLine of block.split(/\r?\n/)) {
+      const line = rawLine.trimEnd();
+      if (!line || line.startsWith(":")) continue;
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+    }
+    if (!dataLines.length) return null;
+
+    let data = null;
+    try {
+      data = JSON.parse(dataLines.join("\n"));
+    } catch (error) {
+      return null;
+    }
+
+    if (event === "agent_start") {
+      liveAgentStart(data);
+    } else if (event === "delta") {
+      liveDelta(data);
+    } else if (event === "message") {
+      liveMessage(data);
+    } else if (event === "phase") {
+      livePhase(data);
+    } else if (event === "report_reset") {
+      liveReportReset();
+    } else if (event === "report_delta") {
+      liveReportDelta(data);
+    } else if (event === "error") {
+      throw new ApiError(
+        502,
+        (data && data.detail) || "评审失败，请稍后重试"
+      );
+    } else if (event === "done") {
+      return "done";
+    }
+    return null;
+  }
+
+  async function streamReview(sessionId, rounds) {
+    const controller = new AbortController();
+    meetingState.streamController = controller;
+    const timeoutId = setTimeout(
+      () => controller.abort(),
+      REVIEW_REQUEST_TIMEOUT_MS
+    );
+    let doneReceived = false;
+
+    try {
+      const response = await fetch(
+        `/api/review/${encodeURIComponent(sessionId)}/stream`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "text/event-stream",
+          },
+          body: JSON.stringify({ rounds }),
+          signal: controller.signal,
+        }
+      );
+
+      if (!response.ok) {
+        let body = null;
+        try {
+          body = await response.json();
+        } catch (error) {
+          body = null;
+        }
+        const detail =
+          body && typeof body.detail === "string" && body.detail.trim()
+            ? body.detail
+            : fallbackDetail(response.status);
+        throw new ApiError(response.status, detail);
+      }
+      if (!response.body) {
+        throw new ApiError(502, "评审流式响应不可用，请重试");
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop() || "";
+        for (const block of blocks) {
+          if (handleSseBlock(block) === "done") doneReceived = true;
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim() && handleSseBlock(buffer) === "done") {
+        doneReceived = true;
+      }
+
+      if (!doneReceived) {
+        throw new ApiError(
+          502,
+          "评审连接中断，服务端可能仍在处理，请稍后刷新会议页查看结果。"
+        );
+      }
+      return true;
+    } finally {
+      clearTimeout(timeoutId);
+      meetingState.streamController = null;
+    }
+  }
+
   async function startReview() {
     const session = meetingState.session;
     if (!session || meetingState.submitting) return;
@@ -1692,37 +2153,36 @@
     const rounds = select && select.value === "1" ? 1 : 2;
 
     meetingState.submitting = true;
+    meetingState.streaming = true;
+    meetingState.live = newLiveState();
+    meetingState.session.status = "running";
     startMeetingTimer();
     renderMeeting();
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(
-      () => controller.abort(),
-      REVIEW_REQUEST_TIMEOUT_MS
-    );
-
+    let completed = false;
+    let failure = null;
     try {
-      await requestJson(`/api/review/${encodeURIComponent(session.id)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rounds }),
-        signal: controller.signal,
-      });
-      showToast("评审完成，已生成结论与报告。");
+      completed = await streamReview(session.id, rounds);
     } catch (error) {
       if (error && error.name === "AbortError") {
-        showToast("评审请求超时，服务端可能仍在处理，请稍后刷新会议页查看结果。");
+        failure =
+          "评审请求超时，服务端可能仍在处理，请稍后刷新会议页查看结果。";
       } else {
-        const detail =
+        failure =
           error instanceof ApiError
             ? error.detail
             : "评审请求失败，请检查网络后重试。";
-        showToast(detail);
       }
     } finally {
-      clearTimeout(timeoutId);
       meetingState.submitting = false;
+      meetingState.streaming = false;
       stopMeetingTimer();
+      meetingState.live = null;
+      if (completed) {
+        showToast("评审完成，已生成结论与报告。");
+      } else if (failure) {
+        showToast(failure);
+      }
       await loadMeeting(session.id, { silent: true });
     }
   }

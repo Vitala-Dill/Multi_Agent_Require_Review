@@ -3239,3 +3239,109 @@ h4 {
   font-size: 13px;
   line-height: 1.7;
 }
+
+/* ---------- 流式评审 ---------- */
+
+.live-phase {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--orange);
+  border-radius: var(--r-xs);
+  background: var(--orange-wash);
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.live-phase strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.live-phase-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--orange);
+  animation: live-pulse 1.2s ease-in-out infinite;
+}
+
+.live-body {
+  display: grid;
+  gap: 8px;
+}
+
+.live-body p {
+  margin: 0;
+}
+
+.live-cursor {
+  display: inline-block;
+  margin-left: 2px;
+  color: var(--orange);
+  animation: live-caret 1s steps(2, end) infinite;
+}
+
+.live-report {
+  margin-top: 18px;
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--orange);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+}
+
+.live-report h3 {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: 17px;
+}
+
+.live-report-note {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.live-report-body {
+  min-height: 44px;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.live-report-body .live-dots {
+  margin-right: 10px;
+}
+
+@keyframes live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.7);
+  }
+}
+
+@keyframes live-caret {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}

@@ -8,8 +8,8 @@
 | --- | --- |
 | API 标题 | 多智能体需求评审系统 |
 | API 版本 | 0.1.0 |
-| 文档版本 | 1.0 |
-| 需求基线 | `docs/PROJECT_PRD_V1.md`（V1.6） |
+| 文档版本 | 1.1 |
+| 需求基线 | `docs/PROJECT_PRD_V1.md`（V1.7） |
 | Base URL | `http://127.0.0.1:8000` |
 | 数据格式 | JSON（`application/json`）；上传为 `multipart/form-data`；导出为 `text/markdown` |
 | 字符编码 | UTF-8 |
@@ -26,7 +26,7 @@
 本 API 把一份需求文档变成一次可追溯的多智能体评审会：
 
 1. 上传需求文档，创建 `pending` 会话；
-2. 同步启动评审：4 位评审角色（产品经理、系统架构师、测试工程师、用户体验设计师）依次陈述，可选一轮交叉辩论；
+2. 启动评审（同步或 SSE 流式）：4 位评审角色（产品经理、系统架构师、测试工程师、用户体验设计师）依次陈述，可选一轮交叉辩论；
 3. 评审主席汇总问题、模拟 4 位专家投票并输出四段式报告；
 4. 程序校验 4 张票、按固定规则计算结论，并把「评审最终结论」追加到报告；
 5. 查询会话列表/详情，或导出 Markdown 报告。
@@ -58,6 +58,7 @@ SQLite（src/database.py）
 | 约定 | 说明 |
 | --- | --- |
 | 同步评审 | `POST /api/review/{session_id}` 是同步接口，请求会持续到评审完成或失败；标准评审目标 ≤ 8 分钟，最长 ≤ 15 分钟。客户端超时时间应大于 `REVIEW_TIMEOUT`（默认 900 秒）。 |
+| 流式评审 | `POST /api/review/{session_id}/stream` 返回 `text/event-stream`，服务端在四位评审发言时推送 `agent_start` / `delta` / `message`；主席汇总时先推送 `report_reset`，再推送 `phase` 与 `report_delta`（投票 JSON 不下发），最终推送 `done` 或 `error`。客户端断线不会终止后台评审，结果仍会落库。 |
 | 时间格式 | ISO 8601 UTC 字符串，例如 `2026-12-04T08:00:00+00:00`。 |
 | 会话 ID | UUID hex，32 位小写十六进制字符串，例如 `6f1c2a9b4d8e4f0a9c3b7d5e1a2b4c6d`。 |
 | 错误响应 | 统一为 `{"detail": "中文错误信息"}`。参数校验错误同样映射为 400，不使用 FastAPI 默认的 422。 |
@@ -92,6 +93,7 @@ product（产品经理）→ architect（系统架构师）→ tester（测试�
 | --- | --- | --- | --- | --- |
 | `POST` | `/api/upload` | 上传需求文档 | 上传 `.md` / `.markdown` / `.txt`，创建 `pending` 会话 | `200` |
 | `POST` | `/api/review/{session_id}` | 启动评审（同步） | 同步执行完整评审；可选 `rounds` 控制轮数 | `200` |
+| `POST` | `/api/review/{session_id}/stream` | 启动评审（SSE 流式） | 逐段推送评审发言与最终结果；可选 `rounds` 控制轮数 | `200` |
 | `GET` | `/api/sessions` | 会话列表 | 按创建时间倒序返回全部会话 | `200` |
 | `GET` | `/api/sessions/{session_id}` | 会话详情 | 返回会话、文档、各轮发言与 4 张票 | `200` |
 | `GET` | `/api/sessions/{session_id}/export` | 导出报告 | 导出 Markdown 报告文件 | `200` |
@@ -101,6 +103,8 @@ product（产品经理）→ architect（系统架构师）→ tester（测试�
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/` | 静态工作台页面（`static/index.html`） |
+| `GET` | `/meeting.html` | 会议页（`static/meeting.html`） |
+| `GET` | `/report.html` | 报告页（`static/report.html`） |
 | `GET` | `/docs` | Swagger UI |
 | `GET` | `/openapi.json` | OpenAPI 规范 |
 | `GET` | `/static/*` | 前端静态资源 |
@@ -290,6 +294,8 @@ Content-Type: application/json
 | 不通过票 < 2，且至少 1 票 `有条件通过` | `有条件通过` |
 | 4 票均为 `通过` | `通过` |
 
+- 投票语义：`通过` 表示该专家没有阻断项，剩余问题均为建议项；`有条件通过` 表示存在开发前或上线前需闭环的条件，但没有根本性阻断；`不通过` 表示存在至少一个阻断项。建议项、补充测试或实现优化不得作为不通过或有条件通过的理由；报告中主要风险清单标注「阻断」或「建议」。
+
 #### 错误响应
 
 | 状态码 | `detail` 示例 | 触发条件 |
@@ -332,7 +338,45 @@ curl -X POST http://127.0.0.1:8000/api/review/6f1c2a9b4d8e4f0a9c3b7d5e1a2b4c6d \
 
 ---
 
-### 3.3 会话列表
+### 3.3 启动评审（SSE 流式）
+
+```http
+POST /api/review/{session_id}/stream
+```
+
+- **处理函数**：`stream_review`
+- **说明**：与同步接口共享会话校验、原子抢占与结果持久化逻辑，但以 Server-Sent Events 返回评审过程。
+- **请求体**：同 3.2，`{"rounds": 1}` 或 `{"rounds": 2}`。
+- **响应头**：`Content-Type: text/event-stream`、`Cache-Control: no-cache`、`X-Accel-Buffering: no`。
+- **事件格式**：每个事件由 `event: <名称>` 与 `data: <JSON>` 组成，事件之间以空行分隔。
+
+| 事件 | data 字段 | 说明 |
+| --- | --- | --- |
+| `agent_start` | `agent`、`agent_name`、`stage`、`round` | 某位评审开始输出 |
+| `delta` | `agent`、`stage`、`round`、`text` | 合并后的 token 片段（约 24 字符） |
+| `message` | `round`、`agent`、`agent_name`、`content` | 一条发言完成，可替换该角色的流式文本 |
+| `report_reset` | 空对象 | 清空上一次报告片段；首次汇总与校验重试前均推送（先于 `phase`） |
+| `phase` | `phase: "report"`、`agent: "moderator"` | 进入主席汇总与投票 |
+| `report_delta` | `text` | 主席报告正文增量；只含 `<!--VOTES_JSON-->` 之前的内容，投票 JSON 不下发 |
+| `done` | `session_id`、`status`、`verdict`、`messages`、`votes`、`report` | 评审完成并已落库，为最终权威结果 |
+| `error` | `detail` | 失败原因；会话已清理并置为 `failed` |
+
+- **报告过滤**：主席输出中的 `<!--VOTES_JSON-->` 及其后的投票 JSON 不会出现在 `report_delta` 中；标记即使被拆到多个 token 也不会泄漏。报告校验失败重试时，服务端先推送新的 `report_reset`，客户端应清空已渲染片段。
+- **心跳**：15 秒内没有事件时发送一行 `: ping` 注释，客户端应忽略。
+- **状态码**：与 3.2 相同。会话不存在、缺少文档、状态冲突或轮次非法时，在建立流之前直接返回 404/400/409，不进入 SSE。
+- **断线行为**：客户端断开不会终止后台评审；服务端仍会完成并保存结果，客户端可稍后通过 `GET /api/sessions/{session_id}` 获取。
+- **cURL 示例**：
+
+```bash
+curl -N -X POST http://127.0.0.1:8000/api/review/6f1c2a9b4d8e4f0a9c3b7d5e1a2b4c6d/stream \
+  -H "Accept: text/event-stream" \
+  -H "Content-Type: application/json" \
+  -d '{"rounds": 2}'
+```
+
+---
+
+### 3.4 会话列表
 
 ```http
 GET /api/sessions
@@ -380,7 +424,7 @@ curl http://127.0.0.1:8000/api/sessions
 
 ---
 
-### 3.4 会话详情
+### 3.5 会话详情
 
 ```http
 GET /api/sessions/{session_id}
@@ -440,7 +484,7 @@ GET /api/sessions/{session_id}
 | `status` | `document` | `messages` | `votes` | `final_report` / `verdict` |
 | --- | --- | --- | --- | --- |
 | `pending` | 需求正文 | `[]` | `[]` | `null` |
-| `running` | 需求正文 | `[]` | `[]` | `null`（同步流程尚未写入结果） |
+| `running` | 需求正文 | `[]` | `[]` | `null`（评审流程尚未写入结果） |
 | `done` | 需求正文 | `4 × rounds` 条 | 4 张 | 完整报告 / 结论 |
 | `failed` | 需求正文 | `[]` | `[]` | `null` |
 
@@ -464,7 +508,7 @@ curl http://127.0.0.1:8000/api/sessions/6f1c2a9b4d8e4f0a9c3b7d5e1a2b4c6d
 
 ---
 
-### 3.5 导出 Markdown 报告
+### 3.6 导出 Markdown 报告
 
 ```http
 GET /api/sessions/{session_id}/export
@@ -682,7 +726,7 @@ pending ──启动评审（原子抢占）──▶ running ──成功──
 | 当前状态 | 可启动评审 | 启动失败时 | 说明 |
 | --- | --- | --- | --- |
 | `pending` | 是 | → `failed` | 上传后的初始状态 |
-| `running` | 否（409） | 保持不变 | 已有请求正在同步评审 |
+| `running` | 否（409） | 保持不变 | 已有请求正在评审 |
 | `done` | 否（409） | 保持不变 | 需重新上传文档创建新会话 |
 | `failed` | 是 | → `failed` | 上次失败已清理，可直接重试 |
 
@@ -743,6 +787,7 @@ curl -OJ "$BASE_URL/api/sessions/<session_id>/export"
 ```text
 POST /api/upload                 → 200 {session_id, status: "pending"}
 POST /api/review/{id}            → 200 {status: "done", verdict, messages, votes, report}
+POST /api/review/{id}/stream     → 200 text/event-stream（agent_start / delta / message / report_reset / phase / report_delta / done）
 GET  /api/sessions/{id}          → 200 {session, document, messages, votes}
 GET  /api/sessions/{id}/export   → 200 text/markdown（附件）
 ```
@@ -751,6 +796,7 @@ GET  /api/sessions/{id}/export   → 200 text/markdown（附件）
 
 | 场景 | 建议 |
 | --- | --- |
+| 需要实时展示评审过程 | 使用 `/stream` 接口，按事件增量渲染：`delta` 追加文本，`message` 用完整 Markdown 替换，`report_reset` 清空重试片段，`phase` 切换到主席汇总状态，`report_delta` 增量渲染报告 |
 | 评审耗时较长 | 启动按钮进入 loading 并禁用；展示已用时；客户端超时设置为 20 分钟以上 |
 | 页面刷新后会话为 `running` | 每 5 秒轮询 `GET /api/sessions/{id}`，状态变为 `done` / `failed` 后停止 |
 | 收到 409 | 展示后端 `detail`，不重复提交 |
@@ -766,9 +812,11 @@ GET  /api/sessions/{id}/export   → 200 text/markdown（附件）
 | 能力 | 代码位置 |
 | --- | --- |
 | 路由、上传校验、错误映射 | `src/api/routes.py` |
+| SSE 流式评审、token 合并、报告过滤与事件推送 | `src/api/routes.py`（`stream_review`、`_LiveTokenStreamer`） |
 | 应用创建、静态托管、参数错误处理 | `src/main.py` |
 | 会话、消息、投票的持久化与原子抢占 | `src/database.py` |
 | 评审编排、主席输出校验、结论计算 | `src/agent/agent_service.py` |
+| 模型流式调用与 SSE 增量解析 | `src/agent/agent_service.py`（`call_claude_stream`） |
 | 角色 Prompt 与轮次模板 | `src/agent/prompts.py` |
 | 投票表、结论摘要、Markdown 导出 | `src/reporting.py` |
 
@@ -778,11 +826,13 @@ GET  /api/sessions/{id}/export   → 200 text/markdown（附件）
 | --- | --- | --- |
 | `tests/backend/test_api_upload.py` | 11 | 文件类型、大小、编码、空文件、字符上限、路径穿越 |
 | `tests/backend/test_api_review.py` | 22 | 状态机、成功/失败、重试、并发 409、轮次校验、错误映射、API Key 脱敏 |
+| `tests/backend/test_api_stream.py` | 7 | SSE 事件顺序、token 合并、报告正文过滤、失败清理、网络错误映射、409/400 |
+| `tests/backend/test_model_calls.py` | 14 | 非流式/流式调用、usage、预算、超时、SSE error 与 JSON 回退 |
 | `tests/backend/test_api_sessions.py` | 11 | 列表、详情、旧会话、投票顺序、Markdown 导出、敏感信息不泄漏 |
 | `tests/backend/test_persistence.py` | 2 | 重启后列表/详情/导出仍可访问；失败会话无残留 |
-| `tests/frontend/test_frontend_static.py` | 9 | 页面结构、静态资源、安全渲染、上传提示与 404 跳转静态检查 |
+| `tests/frontend/test_frontend_static.py` | 14 | 页面结构、静态资源、安全渲染、流式事件与接口静态检查 |
 
-最近一次后端测试报告见 `tests/backend/单元测试报告.md`：收集 436 个用例，435 通过，0 失败，1 跳过（真实模型 e2e 默认关闭）。
+最近一次后端测试报告见 `tests/backend/单元测试报告.md`：当前全量收集 457 个用例，456 通过，0 失败，1 跳过（真实模型 e2e 默认关闭）。
 
 ### 7.3 影响 API 行为的配置项
 
@@ -802,7 +852,7 @@ GET  /api/sessions/{id}/export   → 200 text/markdown（附件）
 ## 8. 已知限制
 
 - 无认证、无多用户、无权限控制，仅适用于本地单用户环境；
-- 评审为同步请求，不支持流式输出、断点续跑或任务队列；
+- 评审支持同步与 SSE 流式两种启动方式，但不支持断点续跑、任务队列或跨实例恢复；流式连接断开后，客户端需重新获取会话详情；
 - 会话列表不支持分页、过滤与排序参数；
 - 导出仅支持 Markdown，不支持 Word / PDF；
 - `done` 会话不可重复评审，需重新上传文档；

@@ -94,6 +94,28 @@ def test_reviewer_prompts_share_baseline_constraints(key):
     assert "不得编造" in system
 
 
+@pytest.mark.parametrize("key", REVIEWER_KEYS)
+def test_reviewer_prompts_distinguish_blocking_and_suggestions(key):
+    system = prompts.AGENTS[key]["system"]
+
+    for keyword in ("阻断项", "建议项", "结论建议", "没有阻断项"):
+        assert keyword in system
+
+
+def test_moderator_prompt_defines_vote_semantics():
+    system = prompts.AGENTS["moderator"]["system"]
+
+    for keyword in (
+        "投票判定标准",
+        "通过",
+        "有条件通过",
+        "不通过",
+        "建议项",
+        "没有阻断项",
+    ):
+        assert keyword in system
+
+
 @pytest.mark.parametrize(
     "keyword",
     [
@@ -140,7 +162,7 @@ def test_round1_renders_document_and_history():
     assert HISTORY in text
     assert "===== 需求文档开始 =====" in text
     assert "===== 需求文档结束 =====" in text
-    for keyword in ("总体判断", "主要问题", "修改建议", "待确认问题"):
+    for keyword in ("总体判断", "阻断项", "建议项", "待确认问题", "结论建议"):
         assert keyword in text
 
 
@@ -154,7 +176,7 @@ def test_round2_contains_opinions_placeholder():
     text = _render("ROUND2_TEMPLATE", document=DOCUMENT, opinions=OPINIONS)
 
     assert OPINIONS in text
-    for keyword in ("认同", "反驳", "遗漏", "最终立场"):
+    for keyword in ("认同", "反驳", "遗漏", "最终立场", "阻断项", "结论建议"):
         assert keyword in text
 
 
@@ -183,6 +205,14 @@ def test_round_templates_have_no_leftover_placeholders(name):
 )
 def test_final_report_contains_four_sections(keyword):
     assert keyword in prompts.FINAL_REPORT_TEMPLATE
+
+
+def test_final_report_requires_blocking_suggestion_labels():
+    template = prompts.FINAL_REPORT_TEMPLATE
+
+    assert "阻断项" in template
+    assert "建议项" in template
+    assert "标注「阻断」或「建议」" in template
 
 
 def test_final_report_requires_four_experts():

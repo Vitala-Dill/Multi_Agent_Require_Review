@@ -19,3 +19,7 @@ venv/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# 运行日志与依赖
+*.log
+node_modules/

@@ -48,6 +48,25 @@ _MODEL_BUDGET: contextvars.ContextVar["CallBudget | None"] = contextvars.Context
 _CALL_CONTEXT: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "model_call_context", default=None
 )
+_TOKEN_SINK: contextvars.ContextVar["TokenSink | None"] = contextvars.ContextVar(
+    "model_token_sink", default=None
+)
+
+
+class TokenSink:
+    """流式评审的 token 回调；未启用流式时不会写入上下文。"""
+
+    def __init__(self, on_start=None, on_token=None):
+        self.on_start = on_start
+        self.on_token = on_token
+
+    def start(self, agent_key: str, stage: str) -> None:
+        if self.on_start:
+            self.on_start(agent_key, stage)
+
+    def token(self, agent_key: str, stage: str, text: str) -> None:
+        if self.on_token and text:
+            self.on_token(agent_key, stage, text)
 
 
 class ReviewTimeout(RuntimeError):
@@ -126,6 +145,17 @@ def call_budget(limit: int | None = None, timeout: int | None = None):
         _MODEL_BUDGET.reset(token)
 
 
+@contextmanager
+def token_stream(on_start=None, on_token=None):
+    """在当前上下文内启用 token 回调；两个回调都为空时保持非流式调用。"""
+    sink = TokenSink(on_start, on_token) if (on_start or on_token) else None
+    token = _TOKEN_SINK.set(sink)
+    try:
+        yield sink
+    finally:
+        _TOKEN_SINK.reset(token)
+
+
 def _log_call(
     context: dict,
     *,
@@ -157,7 +187,8 @@ def _log_call(
     logger.info(json.dumps(record, ensure_ascii=False))
 
 
-def call_claude(system_prompt: str, user_prompt: str) -> str:
+def _prepare_call(system_prompt: str, user_prompt: str):
+    """校验 API Key、消费调用预算并组装请求参数。"""
     api_key = os.getenv("ANTHROPIC_API_KEY")
     if not api_key:
         raise RuntimeError("未配置 ANTHROPIC_API_KEY，请在 .env 中填写后重试")
@@ -205,15 +236,23 @@ def call_claude(system_prompt: str, user_prompt: str) -> str:
     }
     if model_thinking() == "disabled":
         payload["thinking"] = {"type": "disabled"}
+    headers = {
+        "x-api-key": api_key,
+        "Authorization": f"Bearer {api_key}",
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+    }
+    return api_key, context, budget, started, request_timeout, payload, headers
+
+
+def call_claude(system_prompt: str, user_prompt: str) -> str:
+    _, context, budget, started, request_timeout, payload, headers = _prepare_call(
+        system_prompt, user_prompt
+    )
     try:
         response = requests.post(
             f"{API_URL}/v1/messages",
-            headers={
-                "x-api-key": api_key,
-                "Authorization": f"Bearer {api_key}",
-                "anthropic-version": "2023-06-01",
-                "content-type": "application/json",
-            },
+            headers=headers,
             json=payload,
             timeout=request_timeout,
         )
@@ -263,6 +302,146 @@ def call_claude(system_prompt: str, user_prompt: str) -> str:
     return text.strip()
 
 
+def call_claude_stream(system_prompt: str, user_prompt: str, on_token=None) -> str:
+    """以 SSE 方式调用模型，逐段回调 on_token；不支持流式时回退为普通 JSON。"""
+    _, context, budget, started, request_timeout, payload, headers = _prepare_call(
+        system_prompt, user_prompt
+    )
+    try:
+        response = requests.post(
+            f"{API_URL}/v1/messages",
+            headers=headers,
+            json=payload,
+            timeout=request_timeout,
+            stream=True,
+        )
+    except requests.RequestException as exc:
+        _log_call(
+            context,
+            status="network_error",
+            started=started,
+            budget=budget,
+            error=type(exc).__name__,
+        )
+        raise
+
+    if response.status_code != 200:
+        response.close()
+        _log_call(
+            context,
+            status="http_error",
+            started=started,
+            http_status=response.status_code,
+            budget=budget,
+        )
+        raise RuntimeError(
+            f"模型 API 调用失败（HTTP {response.status_code}），请检查模型配置后重试"
+        )
+
+    content_type = (getattr(response, "headers", None) or {}).get(
+        "content-type", ""
+    ).lower()
+    chunks: list[str] = []
+    input_tokens = None
+    output_tokens = None
+
+    try:
+        if "text/event-stream" not in content_type:
+            # 兼容不支持 SSE 的端点：整包读取后一次性回调。
+            data = response.json()
+            usage = data.get("usage") or {}
+            input_tokens = usage.get("input_tokens")
+            output_tokens = usage.get("output_tokens")
+            text = "".join(
+                block.get("text", "")
+                for block in data.get("content", [])
+                if block.get("type") == "text"
+            )
+            if text:
+                chunks.append(text)
+                if on_token:
+                    on_token(text)
+        else:
+            for raw_line in response.iter_lines(decode_unicode=True):
+                if budget is not None and budget.remaining() <= 0:
+                    logger.warning(
+                        json.dumps(
+                            {
+                                "event": "review_timeout",
+                                "agent": context.get("agent"),
+                                "stage": context.get("stage"),
+                                "review_timeout_s": budget.timeout,
+                            },
+                            ensure_ascii=False,
+                        )
+                    )
+                    raise ReviewTimeout(
+                        f"本次评审超过总时长上限 {budget.timeout} 秒，已终止"
+                    )
+                if raw_line is None:
+                    continue
+                if isinstance(raw_line, bytes):
+                    raw_line = raw_line.decode("utf-8", "replace")
+                line = raw_line.strip()
+                if not line.startswith("data:"):
+                    continue
+                data_text = line[5:].strip()
+                if not data_text or data_text == "[DONE]":
+                    continue
+                try:
+                    event = json.loads(data_text)
+                except json.JSONDecodeError:
+                    continue
+
+                event_type = event.get("type")
+                if event_type == "content_block_delta":
+                    delta = event.get("delta") or {}
+                    if delta.get("type") == "text_delta":
+                        text = delta.get("text") or ""
+                        if text:
+                            chunks.append(text)
+                            if on_token:
+                                on_token(text)
+                elif event_type == "message_start":
+                    usage = (event.get("message") or {}).get("usage") or {}
+                    input_tokens = usage.get("input_tokens", input_tokens)
+                elif event_type == "message_delta":
+                    usage = event.get("usage") or {}
+                    output_tokens = usage.get("output_tokens", output_tokens)
+                elif event_type == "error":
+                    _log_call(
+                        context,
+                        status="stream_error",
+                        started=started,
+                        budget=budget,
+                    )
+                    raise RuntimeError("模型 API 调用失败，请检查模型配置后重试")
+    except requests.RequestException as exc:
+        _log_call(
+            context,
+            status="network_error",
+            started=started,
+            budget=budget,
+            error=type(exc).__name__,
+        )
+        raise
+    finally:
+        response.close()
+
+    if budget is not None:
+        budget.add_usage(input_tokens, output_tokens)
+    _log_call(
+        context,
+        status="ok",
+        started=started,
+        http_status=response.status_code,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        budget=budget,
+    )
+    return "".join(chunks).strip()
+
+
 def call_agent(agent_key: str, stage: str, user_prompt: str) -> str:
     """按角色取 System Prompt 调用模型，返回去空白文本。
 
@@ -272,6 +451,14 @@ def call_agent(agent_key: str, stage: str, user_prompt: str) -> str:
     system_prompt = AGENTS[agent_key]["system"]
     token = _CALL_CONTEXT.set({"agent": agent_key, "stage": stage})
     try:
+        sink = _TOKEN_SINK.get()
+        if sink is not None:
+            sink.start(agent_key, stage)
+            return call_claude_stream(
+                system_prompt,
+                user_prompt,
+                on_token=lambda text: sink.token(agent_key, stage, text),
+            ).strip()
         return call_claude(system_prompt, user_prompt).strip()
     finally:
         _CALL_CONTEXT.reset(token)
@@ -560,18 +747,30 @@ def generate_report(document: str, messages: list[dict]) -> dict:
     }
 
 
-def run_review(document: str, rounds: int = 2, on_message=None) -> dict:
-    """执行评审流程，返回消息、投票、报告与结论（不写数据库）。"""
+def run_review(
+    document: str,
+    rounds: int = 2,
+    on_message=None,
+    on_start=None,
+    on_token=None,
+) -> dict:
+    """执行评审流程，返回消息、投票、报告与结论（不写数据库）。
+
+    on_start / on_token 仅在流式端点使用；不传时保持原有非流式调用。
+    """
     if rounds not in (1, MAX_DEBATE_ROUNDS):
         raise ValueError("辩论轮数只能是 1 或 2")
 
     with call_budget() as budget:
         try:
-            messages = run_round1(document, on_message=on_message)
-            if rounds >= 2:
-                messages.extend(run_round2(document, messages, on_message=on_message))
+            with token_stream(on_start, on_token):
+                messages = run_round1(document, on_message=on_message)
+                if rounds >= 2:
+                    messages.extend(
+                        run_round2(document, messages, on_message=on_message)
+                    )
 
-            result = generate_report(document, messages)
+                result = generate_report(document, messages)
         finally:
             logger.info(
                 json.dumps(

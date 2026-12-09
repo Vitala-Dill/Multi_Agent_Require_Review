@@ -164,3 +164,107 @@ def test_call_budget_passes_remaining_time_to_request(monkeypatch):
 
 def test_report_retry_limit_is_one():
     assert agent_service.REPORT_RETRY_LIMIT == 1
+
+
+class FakeStreamResponse:
+    def __init__(self, lines, content_type="text/event-stream", payload=None):
+        self.status_code = 200
+        self.headers = {"content-type": content_type}
+        self._lines = lines
+        self._payload = payload or {}
+        self.closed = False
+
+    def iter_lines(self, decode_unicode=False):
+        yield from self._lines
+
+    def json(self):
+        return self._payload
+
+    def close(self):
+        self.closed = True
+
+
+def _capture_stream(monkeypatch, response):
+    captured = {}
+
+    def fake_post(url, headers=None, json=None, timeout=None, stream=False):
+        captured["url"] = url
+        captured["headers"] = headers or {}
+        captured["json"] = json or {}
+        captured["timeout"] = timeout
+        captured["stream"] = stream
+        return response
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(agent_service.requests, "post", fake_post)
+    return captured
+
+
+def test_call_claude_stream_emits_deltas_and_logs_usage(monkeypatch, caplog):
+    response = FakeStreamResponse(
+        [
+            'event: message_start',
+            'data: {"type":"message_start","message":{"usage":{"input_tokens":10}}}',
+            '',
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"你"}}',
+            'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"好"}}',
+            'event: message_delta',
+            'data: {"type":"message_delta","usage":{"output_tokens":2}}',
+            'data: [DONE]',
+        ]
+    )
+    captured = _capture_stream(monkeypatch, response)
+    caplog.set_level(logging.INFO, logger="src.agent.agent_service")
+    tokens = []
+
+    with agent_service.call_budget(1) as budget:
+        text = agent_service.call_claude_stream(
+            "系统", "用户", on_token=tokens.append
+        )
+
+    assert text == "你好"
+    assert tokens == ["你", "好"]
+    assert captured["stream"] is True
+    assert budget.input_tokens == 10
+    assert budget.output_tokens == 2
+    assert response.closed is True
+
+    records = [
+        record
+        for record in caplog.records
+        if '"event": "model_call"' in record.getMessage()
+    ]
+    payload = json.loads(records[-1].getMessage())
+    assert payload["input_tokens"] == 10
+    assert payload["output_tokens"] == 2
+    assert payload["status"] == "ok"
+
+
+def test_call_claude_stream_falls_back_to_json(monkeypatch):
+    response = FakeStreamResponse(
+        [],
+        content_type="application/json",
+        payload={
+            "content": [{"type": "text", "text": "完整文本"}],
+            "usage": {"input_tokens": 3, "output_tokens": 4},
+        },
+    )
+    _capture_stream(monkeypatch, response)
+    tokens = []
+
+    text = agent_service.call_claude_stream("系统", "用户", on_token=tokens.append)
+
+    assert text == "完整文本"
+    assert tokens == ["完整文本"]
+
+
+def test_call_claude_stream_error_event_uses_fixed_detail(monkeypatch):
+    response = FakeStreamResponse(
+        ['data: {"type":"error","error":{"type":"overloaded_error"}}']
+    )
+    _capture_stream(monkeypatch, response)
+
+    with pytest.raises(RuntimeError, match="模型 API 调用失败"):
+        agent_service.call_claude_stream("系统", "用户")
+    assert response.closed is True

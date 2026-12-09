@@ -45,6 +45,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+@app.middleware("http")
+async def no_store_ui(request: Request, call_next):
+    """本地开发时界面与静态资源不缓存，重启后立即生效。"""
+    response = await call_next(request)
+    path = request.url.path
+    if path in ("/", "/index.html", "/meeting.html", "/report.html") or path.startswith(
+        "/static/"
+    ):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
 app.include_router(api_router)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
