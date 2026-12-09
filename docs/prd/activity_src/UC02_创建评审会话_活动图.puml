@@ -1,0 +1,42 @@
+@startuml
+skinparam dpi 300
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 16
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam ArrowColor #9A3412
+skinparam ArrowFontColor #9A3412
+skinparam activity {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+  FontColor #431407
+  FontSize 16
+  BorderThickness 1.5
+  DiamondBackgroundColor #FFF7ED
+  DiamondBorderColor #C2410C
+}
+skinparam swimlane {
+  BorderColor #C2410C
+  TitleFontColor #7C2D12
+  TitleFontSize 18
+  BackgroundColor #FFFBF5
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+  FontColor #7C2D12
+}
+title UC02 创建评审会话
+|系统|
+start
+:接收已通过校验的文档;
+:生成 UUID hex 会话 ID;
+:标题取文件名去除扩展名;
+|数据层|
+:插入 review_session;
+:保存标题、文件名、正文与轮数;
+:状态置为 pending;
+|系统|
+:返回 session_id、标题、文件名与状态;
+stop
+@enduml

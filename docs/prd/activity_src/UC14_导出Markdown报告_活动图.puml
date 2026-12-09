@@ -1,0 +1,55 @@
+@startuml
+skinparam dpi 300
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 16
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam ArrowColor #9A3412
+skinparam ArrowFontColor #9A3412
+skinparam activity {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+  FontColor #431407
+  FontSize 16
+  BorderThickness 1.5
+  DiamondBackgroundColor #FFF7ED
+  DiamondBorderColor #C2410C
+}
+skinparam swimlane {
+  BorderColor #C2410C
+  TitleFontColor #7C2D12
+  TitleFontSize 18
+  BackgroundColor #FFFBF5
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+  FontColor #7C2D12
+}
+title UC14 导出 Markdown 报告
+|评审用户|
+start
+:点击“导出 Markdown”;
+|系统|
+:接收 GET /api/sessions/{id}/export;
+if (会话存在?) then (否)
+  :返回 404;
+  :结果 = 失败;
+else (是)
+  if (报告已生成?) then (否)
+    :返回 400;
+    :结果 = 失败;
+  else (是)
+    :按固定顺序组装 Markdown;
+    :返回 text/markdown;
+    :结果 = 成功;
+  endif
+endif
+|评审用户|
+if (结果 = 成功?) then (是)
+  :浏览器下载 review_{id}.md;
+else (否)
+  :展示错误提示;
+endif
+stop
+@enduml

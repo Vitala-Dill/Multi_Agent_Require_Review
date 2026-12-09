@@ -1,0 +1,61 @@
+@startuml
+skinparam dpi 300
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 16
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam ArrowColor #9A3412
+skinparam ArrowFontColor #9A3412
+skinparam activity {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+  FontColor #431407
+  FontSize 16
+  BorderThickness 1.5
+  DiamondBackgroundColor #FFF7ED
+  DiamondBorderColor #C2410C
+}
+skinparam swimlane {
+  BorderColor #C2410C
+  TitleFontColor #7C2D12
+  TitleFontSize 18
+  BackgroundColor #FFFBF5
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+  FontColor #7C2D12
+}
+title UC03 校验文档类型、大小、编码与长度
+|系统|
+start
+:读取文件名与扩展名;
+if (扩展名为 .md/.markdown/.txt?) then (否)
+  :返回 400 文件类型不支持;
+  stop
+else (是)
+endif
+if (原始字节数不超过 2MB?) then (否)
+  :返回 400 文件过大;
+  stop
+else (是)
+endif
+:按 UTF-8 解码正文;
+if (解码成功?) then (否)
+  :返回 400 编码错误;
+  stop
+else (是)
+endif
+if (正文去除空白后非空?) then (否)
+  :返回 400 内容为空;
+  stop
+else (是)
+endif
+if (字符数不超过 MAX_DOC_CHARS?) then (否)
+  :返回 400 超长，提示拆分文档;
+  stop
+else (是)
+  :校验通过，进入 UC02;
+  stop
+endif
+@enduml

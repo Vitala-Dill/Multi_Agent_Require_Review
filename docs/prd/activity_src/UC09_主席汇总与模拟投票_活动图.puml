@@ -1,0 +1,43 @@
+@startuml
+skinparam dpi 300
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 16
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam ArrowColor #9A3412
+skinparam ArrowFontColor #9A3412
+skinparam activity {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+  FontColor #431407
+  FontSize 16
+  BorderThickness 1.5
+  DiamondBackgroundColor #FFF7ED
+  DiamondBorderColor #C2410C
+}
+skinparam swimlane {
+  BorderColor #C2410C
+  TitleFontColor #7C2D12
+  TitleFontSize 18
+  BackgroundColor #FFFBF5
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+  FontColor #7C2D12
+}
+title UC09 主席汇总与模拟投票
+|系统|
+start
+:汇总全部轮次发言;
+:构造主席提示词（文档 + 全部发言）;
+|大模型服务|
+:汇总问题、风险与建议;
+:模拟四位专家投票;
+:生成四段式报告;
+:输出 VOTES_JSON 标记与 4 张票;
+|系统|
+:保留报告正文与投票 JSON;
+:交由 UC10 校验;
+stop
+@enduml

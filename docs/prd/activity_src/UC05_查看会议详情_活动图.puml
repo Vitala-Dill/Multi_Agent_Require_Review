@@ -1,0 +1,58 @@
+@startuml
+skinparam dpi 300
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 16
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam ArrowColor #9A3412
+skinparam ArrowFontColor #9A3412
+skinparam activity {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+  FontColor #431407
+  FontSize 16
+  BorderThickness 1.5
+  DiamondBackgroundColor #FFF7ED
+  DiamondBorderColor #C2410C
+}
+skinparam swimlane {
+  BorderColor #C2410C
+  TitleFontColor #7C2D12
+  TitleFontSize 18
+  BackgroundColor #FFFBF5
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+  FontColor #7C2D12
+}
+title UC05 查看会议详情
+|评审用户|
+start
+:从列表或链接进入会议页;
+|系统|
+:接收 GET /api/sessions/{id};
+if (会话存在?) then (否)
+  :返回 404;
+  :结果 = 不存在;
+else (是)
+  :读取会话、文档、消息、投票与报告;
+  :结果 = 存在;
+endif
+|评审用户|
+if (结果 = 存在?) then (是)
+  :渲染阶段条与角色卡片;
+  :按轮次展示发言;
+  if (会话状态?) then (done)
+    :展示投票、结论与报告;
+  elseif (running)
+    :每 5 秒轮询详情;
+  else (failed)
+    :展示错误与“重新评审”入口;
+  endif
+  stop
+else (否)
+  :提示并返回列表;
+  stop
+endif
+@enduml

@@ -1,0 +1,44 @@
+@startuml
+skinparam dpi 300
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 16
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam ArrowColor #9A3412
+skinparam ArrowFontColor #9A3412
+skinparam activity {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+  FontColor #431407
+  FontSize 16
+  BorderThickness 1.5
+  DiamondBackgroundColor #FFF7ED
+  DiamondBorderColor #C2410C
+}
+skinparam swimlane {
+  BorderColor #C2410C
+  TitleFontColor #7C2D12
+  TitleFontSize 18
+  BackgroundColor #FFFBF5
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+  FontColor #7C2D12
+}
+title UC08 交叉辩论
+|系统|
+start
+:确认 rounds=2;
+:读取第一轮全部发言;
+while (还有未辩论的评审?) is (是)
+  :取下一角色;
+  :构造提示词（第一轮全部 + 本轮更早发言）;
+  |大模型服务|
+  :生成辩论发言;
+  |系统|
+  :保存 round=2 消息;
+endwhile (否)
+:返回 4 条第二轮发言;
+stop
+@enduml

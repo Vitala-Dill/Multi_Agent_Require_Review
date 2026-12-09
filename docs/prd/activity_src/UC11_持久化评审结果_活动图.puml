@@ -1,0 +1,47 @@
+@startuml
+skinparam dpi 300
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 16
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam ArrowColor #9A3412
+skinparam ArrowFontColor #9A3412
+skinparam activity {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+  FontColor #431407
+  FontSize 16
+  BorderThickness 1.5
+  DiamondBackgroundColor #FFF7ED
+  DiamondBorderColor #C2410C
+}
+skinparam swimlane {
+  BorderColor #C2410C
+  TitleFontColor #7C2D12
+  TitleFontSize 18
+  BackgroundColor #FFFBF5
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+  FontColor #7C2D12
+}
+title UC11 持久化评审结果
+|系统|
+start
+:接收最终消息、4 张票、结论与报告;
+|数据层|
+:写入 agent_message（全部轮次）;
+:写入 review_vote（4 张票）;
+:更新 review_session 的 verdict、final_report、status;
+|系统|
+if (写入成功?) then (是)
+  :返回成功，推送 done 或 200;
+  stop
+else (否)
+  :清理该会话结果;
+  :状态置 failed;
+  :返回 502 或推送 error;
+  stop
+endif
+@enduml

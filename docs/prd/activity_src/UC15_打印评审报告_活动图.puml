@@ -1,0 +1,44 @@
+@startuml
+skinparam dpi 300
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 16
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam ArrowColor #9A3412
+skinparam ArrowFontColor #9A3412
+skinparam activity {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+  FontColor #431407
+  FontSize 16
+  BorderThickness 1.5
+  DiamondBackgroundColor #FFF7ED
+  DiamondBorderColor #C2410C
+}
+skinparam swimlane {
+  BorderColor #C2410C
+  TitleFontColor #7C2D12
+  TitleFontSize 18
+  BackgroundColor #FFFBF5
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+  FontColor #7C2D12
+}
+title UC15 打印评审报告
+|评审用户|
+start
+:进入报告页;
+if (报告已生成?) then (否)
+  :打印按钮不可用;
+  stop
+endif
+:点击“打印报告”;
+|系统|
+:应用打印样式，隐藏导航、工具栏与目录;
+:调用 window.print();
+|评审用户|
+:在浏览器打印对话框中选择打印或另存为 PDF;
+stop
+@enduml

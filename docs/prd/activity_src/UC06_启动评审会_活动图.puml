@@ -1,0 +1,82 @@
+@startuml
+skinparam dpi 300
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 16
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam ArrowColor #9A3412
+skinparam ArrowFontColor #9A3412
+skinparam activity {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+  FontColor #431407
+  FontSize 16
+  BorderThickness 1.5
+  DiamondBackgroundColor #FFF7ED
+  DiamondBorderColor #C2410C
+}
+skinparam swimlane {
+  BorderColor #C2410C
+  TitleFontColor #7C2D12
+  TitleFontSize 18
+  BackgroundColor #FFFBF5
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+  FontColor #7C2D12
+}
+title UC06 启动评审会
+|评审用户|
+start
+:选择轮数（1 或 2）;
+:点击“开始评审”;
+|系统|
+:接收启动请求;
+if (rounds 为 1 或 2?) then (否)
+  :返回 400;
+  stop
+else (是)
+  :读取会话与需求正文;
+  if (会话存在且正文非空?) then (否)
+    :返回 404 或 400;
+    stop
+  else (是)
+    :原子抢占：pending/failed 置为 running;
+    if (抢占成功?) then (否)
+      :返回 409;
+      stop
+    else (是)
+      :执行 UC07 第一轮陈述;
+      if (rounds = 2?) then (是)
+        :执行 UC08 交叉辩论;
+      endif
+      :执行 UC09 主席汇总与模拟投票;
+      :执行 UC10 校验并计算结论;
+      if (校验通过?) then (否)
+        :清理残留结果并置 failed;
+        :返回 502 或推送 error;
+        :结果 = 失败;
+      else (是)
+        :执行 UC11 持久化结果;
+        if (保存成功?) then (否)
+          :清理残留结果并置 failed;
+          :返回 502 或推送 error;
+          :结果 = 失败;
+        else (是)
+          :状态置 done;
+          :推送 done 或返回 200;
+          :结果 = 成功;
+        endif
+      endif
+    endif
+  endif
+endif
+|评审用户|
+if (结果 = 成功?) then (是)
+  :查看投票、结论与报告;
+else (否)
+  :查看失败原因与重试入口;
+endif
+stop
+@enduml

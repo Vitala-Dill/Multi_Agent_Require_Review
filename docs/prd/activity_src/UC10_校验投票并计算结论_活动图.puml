@@ -1,0 +1,58 @@
+@startuml
+skinparam dpi 300
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 16
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam ArrowColor #9A3412
+skinparam ArrowFontColor #9A3412
+skinparam activity {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+  FontColor #431407
+  FontSize 16
+  BorderThickness 1.5
+  DiamondBackgroundColor #FFF7ED
+  DiamondBorderColor #C2410C
+}
+skinparam swimlane {
+  BorderColor #C2410C
+  TitleFontColor #7C2D12
+  TitleFontSize 18
+  BackgroundColor #FFFBF5
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+  FontColor #7C2D12
+}
+title UC10 校验投票并计算结论
+|系统|
+start
+:解析报告正文与投票 JSON;
+:校验标记唯一、4 张票、角色顺序、枚举与理由;
+:校验四段报告结构;
+if (校验通过?) then (是)
+  :按规则计算结论;
+  :移除标记与 JSON;
+  :追加“评审最终结论”;
+  :返回最终报告与结论;
+  stop
+else (否)
+  :构造修正提示，准备重试 1 次;
+  |大模型服务|
+  :重新生成主席输出;
+  |系统|
+  :再次解析并校验;
+  if (第二次校验通过?) then (是)
+    :按规则计算结论;
+    :移除标记与 JSON;
+    :追加“评审最终结论”;
+    :返回最终报告与结论;
+    stop
+  else (否)
+    :抛出失败，交由 UC06 清理;
+    stop
+  endif
+endif
+@enduml

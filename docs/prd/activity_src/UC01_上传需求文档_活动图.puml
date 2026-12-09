@@ -1,0 +1,53 @@
+@startuml
+skinparam dpi 300
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 16
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam ArrowColor #9A3412
+skinparam ArrowFontColor #9A3412
+skinparam activity {
+  BackgroundColor #FFF7ED
+  BorderColor #C2410C
+  FontColor #431407
+  FontSize 16
+  BorderThickness 1.5
+  DiamondBackgroundColor #FFF7ED
+  DiamondBorderColor #C2410C
+}
+skinparam swimlane {
+  BorderColor #C2410C
+  TitleFontColor #7C2D12
+  TitleFontSize 18
+  BackgroundColor #FFFBF5
+}
+skinparam note {
+  BackgroundColor #FFFBEB
+  BorderColor #D97706
+  FontColor #7C2D12
+}
+title UC01 上传需求文档
+|评审用户|
+start
+:选择或拖拽需求文档;
+:确认文件并点击“创建评审会话”;
+|系统|
+:接收上传文件，保留文件名 basename;
+:执行 UC03 文档校验;
+if (校验通过?) then (是)
+  :执行 UC02 创建评审会话;
+  :返回 session_id 与 pending 状态;
+  :结果 = 创建成功;
+else (否)
+  :返回 400 中文错误;
+  :不创建会话;
+  :结果 = 创建失败;
+endif
+|评审用户|
+if (结果 = 创建成功?) then (是)
+  :跳转会议页;
+else (否)
+  :停留在上传页;
+endif
+stop
+@enduml
